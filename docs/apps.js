@@ -38,7 +38,7 @@ export const APPS = [
     glyph: '⚡',
     desc: 'searcher',
     tags: ['searcher', 'data'],
-    embed: true,
+    embed: false,
   },
   {
     id: 'brixhub',
@@ -47,6 +47,6 @@ export const APPS = [
     glyph: '💯',
     desc: 'searcher',
     tags: ['searcher', 'data'],
-    embed: true,
+    embed: false,
   },
 ];
