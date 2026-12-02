@@ -30,7 +30,7 @@ export const APPS = [
     desc: 'Outil de chiffrement de l\'équipe.',
     tags: ['chiffrement'],
     embed: true,
-  },*
+  },
   {
     id: 'leakfun',
     name: 'Leak.fun',
