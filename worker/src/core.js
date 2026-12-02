@@ -169,6 +169,17 @@ function ghHeaders(env, extra = {}) {
   };
 }
 
+// Nom actuel du dépôt (s'il a été renommé ou si le compte a changé de nom, GitHub redirige les lectures,
+// mais pas les envois de fichiers : on demande donc le vrai nom une fois, puis on s'en sert partout).
+let canonicalRepo = null;
+async function repoName(env) {
+  if (!canonicalRepo) {
+    const r = await gh(env, '');
+    canonicalRepo = r?.full_name || env.GH_REPO;
+  }
+  return canonicalRepo;
+}
+
 async function gh(env, path, init = {}) {
   const res = await fetch(`${env.GH_API || 'https://api.github.com'}/repos/${env.GH_REPO}${path}`, { ...init, headers: ghHeaders(env, init.headers) });
   if (!res.ok) throw new HttpError(res.status === 404 ? 404 : 502, `GitHub ${res.status}: ${await res.text()}`);
@@ -303,7 +314,7 @@ export async function uploadPart(env, id, i, request, who) {
 
   const { readable, writable } = new FixedLengthStream(expected);
   const pipe = request.body.pipeTo(writable);
-  const res = await fetch(`${env.GH_UPLOADS || 'https://uploads.github.com'}/repos/${env.GH_REPO}/releases/${id}/assets?name=${partName(i)}`, {
+  const res = await fetch(`${env.GH_UPLOADS || 'https://uploads.github.com'}/repos/${await repoName(env)}/releases/${id}/assets?name=${partName(i)}`, {
     method: 'POST',
     headers: ghHeaders(env, { 'Content-Type': 'application/octet-stream' }),
     body: readable,
