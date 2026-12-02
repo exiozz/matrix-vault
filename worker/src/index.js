@@ -33,6 +33,11 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 const body = (request) => request.json().catch(() => null);
 const bearer = (request) => (request.headers.get('authorization') || '').replace(/^Bearer /, '');
 
+const DUR_LABELS = { '1j': '1 jour', '7j': '1 semaine', '30j': '1 mois', vie: 'à vie' };
+async function offers(env) {
+  return { tiers: TIERS, durations: Object.keys(DURATIONS).map((k) => ({ key: k, label: DUR_LABELS[k] })), ...(await accounts(env).getShop()) };
+}
+
 /** Description du compte connecté (pour le site). */
 async function me(env, who) {
   const base = { uid: who.uid, owner: who.owner, chatKey: await chatKey(env) };
@@ -69,6 +74,9 @@ async function route(request, env, ctx) {
 
   if (m === 'POST' && p === '/api/session') return json(await refreshSession(env, bearer(request)));
 
+  // Offres publiques (page d'accueil du site, /acheter du bot)
+  if (m === 'GET' && p === '/api/offers') return json(await offers(env));
+
   // Téléchargement : session (jeton dans l'URL, pour <img>/<video>) OU lien signé (anciens fichiers en clair).
   if ((r = p.match(/^\/api\/files\/(\d+)\/download$/)) && m === 'GET') {
     const who = await whoIs(env, url.searchParams.get('t'));
@@ -101,7 +109,8 @@ async function route(request, env, ctx) {
     const acc = accounts(env);
     const b = m === 'GET' ? null : await body(request);
     const wrap = async (fn) => { try { return json(await fn()); } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, e.message); } };
-    if (m === 'GET' && p === '/api/admin/offers') return json({ tiers: TIERS, durations: Object.keys(DURATIONS) });
+    if (m === 'GET' && p === '/api/admin/offers') return json(await offers(env));
+    if (m === 'POST' && p === '/api/admin/shop') return wrap(() => acc.setShop(b || {}));
     if (m === 'POST' && p === '/api/admin/passes') return wrap(() => acc.createPass(b || {}));
     if (m === 'GET' && p === '/api/admin/passes') return wrap(() => acc.listPasses());
     if ((r = p.match(/^\/api\/admin\/passes\/([0-9a-f]{8})$/))) {

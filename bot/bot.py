@@ -1,13 +1,14 @@
 """Bot Discord d'AXHUB.
 
 Tout le monde :
-  /acheter            offres et prix (fichier offres.json), comment payer
+  /acheter            offres et prix (réglés par les owners avec /boutique), comment payer
   /connexion          relie ton compte Discord à ton pass (fenêtre privée)
   /compte             ton niveau, l'expiration, l'espace et les recherches utilisés
   /deconnexion        délie ton pass de ce compte Discord
   /aide
 Owners (OWNER_IDS) :
   /pass creer|liste|info|supprimer|prolonger|niveau   gérer les pass (paiement vérifié à la main)
+  /boutique voir|prix|paiement|lien|intro             prix et infos affichés sur le site et par /acheter
   /code               code d'accès owner du moment (il est aussi envoyé en MP à chaque rotation)
   /stats, /remove     fichiers
 
@@ -29,7 +30,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
-from lib import DURATIONS, TIERS, WINDOW, admin_token, current_code, format_size
+from lib import DURATIONS, TIERS, WINDOW, admin_token, current_code, format_size, tier_desc
 
 MARK = "🔑"  # repère des MP de code owner (pour retrouver et supprimer l'ancien)
 HERE = Path(__file__).resolve().parent
@@ -63,17 +64,6 @@ if missing:
         "Mets-les dans le panneau de l'hébergeur (onglet Startup / Variables), ou dans un fichier .env ou env.txt "
         "à côté de bot.py, une par ligne : NOM=valeur"
     )
-
-
-def offers() -> dict:
-    """offres.json (modifiable à chaud, relu à chaque /acheter)."""
-    try:
-        return json.loads((HERE / "offres.json").read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        return {}
-    except json.JSONDecodeError as e:
-        print(f"offres.json invalide : {e}")
-        return {}
 
 
 def code_message(code: str, left: int) -> str:
@@ -120,6 +110,7 @@ class Bot(discord.Client):
 
     async def setup_hook(self):
         self.tree.add_command(PassGroup())
+        self.tree.add_command(ShopGroup())
         await self.tree.sync()
         self.loop.create_task(self.rotation())
 
@@ -182,18 +173,24 @@ async def on_error(it: discord.Interaction, err: app_commands.AppCommandError):
 
 # ---------- tout le monde ----------
 
-@bot.tree.command(name="acheter", description="Voir les offres et comment acheter un pass")
-async def cmd_acheter(it: discord.Interaction):
-    o = offers()
-    prix = o.get("prix", {})
-    e = discord.Embed(title="🔑 Pass AXHUB", description=o.get("intro", "Un pass donne accès au site et au bot."), color=0xFF3048)
+def shop_embed(o: dict) -> discord.Embed:
+    prix = o.get("prices", {})
+    e = discord.Embed(title="🔑 Pass AXHUB", description=o.get("intro") or "", color=0xFF3048)
     for key, t in TIERS.items():
         p = prix.get(key, {})
-        tarifs = " · ".join(f"{DURATIONS[d]['label']} : **{p[d]}**" for d in DURATIONS if p.get(d)) or "prix à venir"
-        e.add_field(name=f"{t['label']}", value=f"{t['desc']}\n{tarifs}", inline=False)
-    e.add_field(name="Comment payer", value=o.get("paiement", "Contacte un owner pour payer."), inline=False)
+        tarifs = " · ".join(f"{DURATIONS[d]['label']} : **{p[d]}**" for d in DURATIONS if p.get(d)) or "_prix à venir_"
+        e.add_field(name=t["label"], value=f"{tier_desc(o.get('tiers', {}).get(key))}\n{tarifs}", inline=False)
+    e.add_field(name="Comment payer", value=o.get("payment") or "Contacte un owner.", inline=False)
+    if SITE:
+        e.add_field(name="Site", value=SITE, inline=False)
     e.set_footer(text="Après paiement, un owner te donne ton pass. Ensuite : /connexion")
-    await it.response.send_message(embed=e, ephemeral=True)
+    return e
+
+
+@bot.tree.command(name="acheter", description="Voir les offres et comment acheter un pass")
+async def cmd_acheter(it: discord.Interaction):
+    await it.response.defer(ephemeral=True)
+    await it.followup.send(embed=shop_embed(await worker("GET", "/api/admin/offers")), ephemeral=True)
 
 
 class LinkModal(discord.ui.Modal, title="Connexion avec ton pass"):
@@ -255,6 +252,7 @@ async def cmd_aide(it: discord.Interaction):
             "**Owners** :",
             "`/pass creer niveau duree [note]` : crée un pass (après paiement) et te le donne",
             "`/pass liste` · `/pass info id` · `/pass supprimer id` · `/pass prolonger id duree` · `/pass niveau id niveau`",
+            "`/boutique voir` · `/boutique prix niveau duree montant` · `/boutique paiement texte` · `/boutique lien url` · `/boutique intro texte` : ce que voient les acheteurs (site + /acheter)",
             "`/code` : ton code owner (aussi envoyé en MP toutes les 30 min) · `/stats` · `/remove id`",
         ]
     await it.response.send_message("\n".join(lines), ephemeral=True)
@@ -328,6 +326,46 @@ class PassGroup(app_commands.Group):
         await it.response.defer(ephemeral=True)
         p = await worker("PATCH", f"/api/admin/passes/{id.strip()}", {"tier": niveau.value})
         await it.followup.send(f"⬆ Niveau changé : {pass_line(p)}", ephemeral=True)
+
+
+class ShopGroup(app_commands.Group):
+    def __init__(self):
+        super().__init__(name="boutique", description="Prix et infos d'achat (owners)")
+
+    async def interaction_check(self, it: discord.Interaction) -> bool:
+        if not is_owner(it):
+            await it.response.send_message("⛔ Réservé aux owners.", ephemeral=True)
+            return False
+        return True
+
+    async def save(self, it: discord.Interaction, patch: dict, done: str):
+        await it.response.defer(ephemeral=True)
+        o = await worker("POST", "/api/admin/shop", patch)
+        o["tiers"] = (await worker("GET", "/api/admin/offers")).get("tiers", {})
+        await it.followup.send(done + " Aperçu de ce que voient les acheteurs :", embed=shop_embed(o), ephemeral=True)
+
+    @app_commands.command(name="voir", description="Voir la boutique comme un acheteur")
+    async def voir(self, it: discord.Interaction):
+        await it.response.defer(ephemeral=True)
+        await it.followup.send(embed=shop_embed(await worker("GET", "/api/admin/offers")), ephemeral=True)
+
+    @app_commands.command(name="prix", description="Fixer un prix (montant vide = retirer)")
+    @app_commands.describe(montant="Ex : 5 €, 10$, 0.002 BTC — laisse vide pour retirer ce prix")
+    @app_commands.choices(niveau=TIER_CHOICES, duree=DURATION_CHOICES)
+    async def prix(self, it: discord.Interaction, niveau: app_commands.Choice[str], duree: app_commands.Choice[str], montant: Optional[str] = None):
+        await self.save(it, {"price": {"tier": niveau.value, "duration": duree.value, "price": montant}}, f"✅ {niveau.name} · {duree.name} : {montant or 'retiré'}.")
+
+    @app_commands.command(name="paiement", description="Comment te payer (PayPal, crypto, etc.)")
+    async def paiement(self, it: discord.Interaction, texte: str):
+        await self.save(it, {"payment": texte}, "✅ Moyen de paiement mis à jour.")
+
+    @app_commands.command(name="lien", description="Lien d'invitation de ton serveur Discord (bouton « Acheter » du site)")
+    async def lien(self, it: discord.Interaction, url: str):
+        await self.save(it, {"discord": url}, "✅ Lien mis à jour.")
+
+    @app_commands.command(name="intro", description="Phrase d'accroche des offres")
+    async def intro(self, it: discord.Interaction, texte: str):
+        await self.save(it, {"intro": texte}, "✅ Accroche mise à jour.")
 
 
 @bot.tree.command(name="code", description="Code owner actuel (connexion au site en owner)")

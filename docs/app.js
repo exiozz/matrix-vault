@@ -76,10 +76,6 @@ resize();
 addEventListener('resize', resize);
 addEventListener('pointermove', (e) => {
   rain.mouse.x = e.clientX; rain.mouse.y = e.clientY;
-  // les petits yeux (logo) regardent aussi la souris
-  const r = document.documentElement.style;
-  r.setProperty('--mx', ((e.clientX / innerWidth) * 2 - 1).toFixed(3));
-  r.setProperty('--my', ((e.clientY / innerHeight) * 2 - 1).toFixed(3));
 }, { passive: true });
 document.documentElement.addEventListener('pointerleave', () => { rain.mouse.x = rain.mouse.y = -1e4; });
 if (reduced) frame();
@@ -92,53 +88,160 @@ else {
 }
 
 // ---------- l'œil ----------
-// L'iris suit la souris (avec inertie), la pupille se rétracte quand on tape, s'élargit quand le code est
-// complet, l'œil cligne de temps en temps, rougit sur une erreur et s'illumine à l'ouverture du coffre.
-const eye = { el: $('.eye'), iris: $('.eye-iris'), pupil: $('.eye-pupil'), x: 0, y: 0, tx: 0, ty: 0, dil: 1, tdil: 1 };
-{
-  const fibers = $('.eye-fibers');
-  let html = '';
-  for (let i = 0; i < 72; i++) {
-    const a = (i / 72) * Math.PI * 2 + (Math.random() - 0.5) * 0.05;
-    const r1 = 24 + Math.random() * 6, r2 = 52 + Math.random() * 16;
-    html += `<line x1="${(Math.cos(a) * r1).toFixed(1)}" y1="${(Math.sin(a) * r1).toFixed(1)}" x2="${(Math.cos(a) * r2).toFixed(1)}" y2="${(Math.sin(a) * r2).toFixed(1)}" stroke="${i % 3 ? '#ffb070' : '#3a0008'}" stroke-opacity="${(0.25 + Math.random() * 0.45).toFixed(2)}" stroke-width="${(0.6 + Math.random()).toFixed(1)}"/>`;
-  }
-  fibers.innerHTML = html;
+// Vraies paupières (forme recalculée à chaque image), iris en couches, reflets fixes.
+// Il suit la souris avec inertie, fait de petites saccades quand on ne bouge plus, cligne au hasard,
+// se concentre pendant la saisie du pass, se plisse sur une erreur et s'ouvre grand à la connexion.
+const SVGNS = 'http://www.w3.org/2000/svg';
+const eyeSvg = $('.eye');
+const eye = {
+  x: 0, y: 0, tx: 0, ty: 0, open: 1, topen: 1, dil: 1, tdil: 1, squint: 0, blinkT: -1,
+  lastMove: performance.now(), idleAt: 0,
+};
+const E = (sel) => eyeSvg.querySelector(sel);
+const CX = 220, CY = 220, L = 66, R = 374; // coins de l'œil
+
+/** Contour de l'œil : paupière supérieure (plus bombée) et inférieure, selon l'ouverture. */
+function lidPoints(open) {
+  const up = 116 * open, low = 84 * Math.max(open, 0.08);
+  return { up, low };
+}
+function shapePath(open) {
+  const { up, low } = lidPoints(open);
+  return `M${L} ${CY} C ${L + 70} ${CY - up}, ${R - 92} ${CY - up}, ${R} ${CY} C ${R - 80} ${CY + low}, ${L + 76} ${CY + low}, ${L} ${CY} Z`;
+}
+const upperPath = (open, dy = 0) => { const { up } = lidPoints(open); return `M${L} ${CY + dy} C ${L + 70} ${CY - up + dy}, ${R - 92} ${CY - up + dy}, ${R} ${CY + dy}`; };
+const lowerPath = (open) => { const { low } = lidPoints(open); return `M${L} ${CY} C ${L + 76} ${CY + low}, ${R - 80} ${CY + low}, ${R} ${CY}`; };
+/** Point de la courbe de Bézier supérieure à t∈[0,1]. */
+function upperAt(open, t) {
+  const { up } = lidPoints(open);
+  const p = [[L, CY], [L + 70, CY - up], [R - 92, CY - up], [R, CY]];
+  const m = 1 - t;
+  const x = m * m * m * p[0][0] + 3 * m * m * t * p[1][0] + 3 * m * t * t * p[2][0] + t * t * t * p[3][0];
+  const y = m * m * m * p[0][1] + 3 * m * m * t * p[1][1] + 3 * m * t * t * p[2][1] + t * t * t * p[3][1];
+  const dx = 3 * m * m * (p[1][0] - p[0][0]) + 6 * m * t * (p[2][0] - p[1][0]) + 3 * t * t * (p[3][0] - p[2][0]);
+  const dy = 3 * m * m * (p[1][1] - p[0][1]) + 6 * m * t * (p[2][1] - p[1][1]) + 3 * t * t * (p[3][1] - p[2][1]);
+  return { x, y, dx, dy };
 }
 
-function eyeFrame() {
-  const r = eye.el.getBoundingClientRect();
-  if (r.width) {
+// Décor généré une fois : graduations du HUD, fibres et cryptes de l'iris, collerette ondulée.
+{
+  let ticks = '';
+  for (let i = 0; i < 120; i++) {
+    const a = (i / 120) * Math.PI * 2, long = i % 10 === 0, r1 = 192, r2 = long ? 182 : 188;
+    ticks += `<line x1="${(CX + Math.cos(a) * r1).toFixed(1)}" y1="${(CY + Math.sin(a) * r1).toFixed(1)}" x2="${(CX + Math.cos(a) * r2).toFixed(1)}" y2="${(CY + Math.sin(a) * r2).toFixed(1)}" stroke="#ff3048" stroke-opacity="${long ? 0.7 : 0.3}" stroke-width="${long ? 2 : 1}"/>`;
+  }
+  E('.e-ticks').innerHTML = ticks;
+  let f = '';
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  for (let i = 0; i < 180; i++) {
+    const a = (i / 180) * Math.PI * 2 + rnd(-0.02, 0.02), r1 = rnd(26, 34), r2 = rnd(54, 72);
+    const bend = rnd(-0.08, 0.08);
+    const mx = Math.cos(a + bend) * (r1 + r2) / 2, my = Math.sin(a + bend) * (r1 + r2) / 2;
+    const col = ['#ffd27a', '#ff9a4a', '#ff5a3a', '#3a0008', '#ffb366'][i % 5];
+    f += `<path d="M${(Math.cos(a) * r1).toFixed(1)} ${(Math.sin(a) * r1).toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)} ${(Math.cos(a) * r2).toFixed(1)} ${(Math.sin(a) * r2).toFixed(1)}" stroke="${col}" stroke-opacity="${rnd(0.18, 0.55).toFixed(2)}" stroke-width="${rnd(0.5, 1.6).toFixed(1)}" fill="none"/>`;
+  }
+  for (let i = 0; i < 14; i++) {
+    const a = rnd(0, Math.PI * 2), r = rnd(40, 60);
+    f += `<ellipse cx="${(Math.cos(a) * r).toFixed(1)}" cy="${(Math.sin(a) * r).toFixed(1)}" rx="${rnd(2, 4).toFixed(1)}" ry="${rnd(5, 9).toFixed(1)}" transform="rotate(${((a * 180) / Math.PI + 90).toFixed(0)} ${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)})" fill="#2a0007" fill-opacity=".45"/>`;
+  }
+  E('.e-fibers').innerHTML = f;
+  let c = '';
+  for (let i = 0; i <= 48; i++) {
+    const a = (i / 48) * Math.PI * 2, r = 36 + Math.sin(i * 1.7) * 2.5 + Math.random() * 1.5;
+    c += `${i ? 'L' : 'M'}${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)}`;
+  }
+  E('.e-collarette').setAttribute('d', c + 'Z');
+}
+const lashes = Array.from({ length: 15 }, (_, i) => {
+  const l = document.createElementNS(SVGNS, 'path');
+  E('.e-lashes').appendChild(l);
+  return { el: l, t: 0.1 + (i / 14) * 0.8, len: 9 + Math.sin((i / 14) * Math.PI) * 9 };
+});
+
+function drawEye() {
+  const o = Math.max(0, eye.open * (1 - eye.squint * 0.38) - Math.max(0, eye.y) * 0.002);
+  const d = shapePath(Math.max(o, 0.02));
+  for (const el of eyeSvg.querySelectorAll('.e-shape')) el.setAttribute('d', d);
+  E('.e-socket').setAttribute('d', shapePath(1.12)); // orbite, un peu plus grande que l'œil
+  E('.e-crease').setAttribute('d', upperPath(Math.max(o, 0.3) * 1.06 + 0.05, -16));
+  E('.e-rim-up').setAttribute('d', upperPath(Math.max(o, 0.02)));
+  E('.e-rim-glow').setAttribute('d', upperPath(Math.max(o, 0.02)));
+  E('.e-rim-low').setAttribute('d', lowerPath(Math.max(o, 0.02)));
+  E('.e-lidshadow').setAttribute('y', CY - lidPoints(o).up * 0.78 - 8);
+  for (const lh of lashes) {
+    const p = upperAt(Math.max(o, 0.02), lh.t);
+    const n = Math.hypot(p.dx, p.dy) || 1;
+    const nx = p.dy / n, ny = -p.dx / n; // normale vers l'extérieur
+    const tilt = (lh.t - 0.5) * 0.9;
+    const ex = p.x + (nx + tilt) * lh.len, ey = p.y + ny * lh.len;
+    lh.el.setAttribute('d', `M${p.x.toFixed(1)} ${p.y.toFixed(1)} Q${(p.x + nx * lh.len * 0.6).toFixed(1)} ${(p.y + ny * lh.len * 0.6).toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
+  }
+  const sq = 1 - Math.abs(eye.x) / 420;
+  E('.e-iris').setAttribute('transform', `translate(${(CX + eye.x).toFixed(2)} ${(CY + eye.y).toFixed(2)}) scale(${sq.toFixed(3)} 1)`);
+  E('.e-pupil').setAttribute('r', (25 * eye.dil).toFixed(2));
+}
+
+function eyeFrame(now) {
+  const r = eyeSvg.getBoundingClientRect();
+  if (r.width && r.bottom > 0 && r.top < innerHeight) {
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    const mx = rain.mouse.x < -1e3 ? cx : rain.mouse.x, my = rain.mouse.y < -1e3 ? cy : rain.mouse.y;
-    const dx = mx - cx, dy = my - cy, d = Math.hypot(dx, dy) || 1;
-    const reach = Math.min(1, d / (r.width * 1.2));
-    eye.tx = (dx / d) * 58 * reach; eye.ty = (dy / d) * 30 * reach;
-    eye.x += (eye.tx - eye.x) * 0.14; eye.y += (eye.ty - eye.y) * 0.14;
-    eye.dil += (eye.tdil - eye.dil) * 0.12;
-    const squash = 1 - Math.abs(eye.x) / 400; // l'iris s'aplatit un peu sur les bords
-    eye.iris.setAttribute('transform', `translate(${(200 + eye.x).toFixed(2)} ${(200 + eye.y).toFixed(2)}) scale(${squash.toFixed(3)} 1)`);
-    eye.pupil.setAttribute('rx', (20 * eye.dil).toFixed(2));
-    eye.pupil.setAttribute('ry', (34 * Math.min(1.25, 0.7 + eye.dil * 0.3)).toFixed(2));
+    const idle = now - eye.lastMove > 2500 || rain.mouse.x < -1e3;
+    if (idle) {
+      // petites saccades : un nouveau point toutes les 0,8 à 2,5 s
+      if (now > eye.idleAt) { eye.tx = (Math.random() - 0.5) * 70; eye.ty = (Math.random() - 0.5) * 26; eye.idleAt = now + 800 + Math.random() * 1700; }
+    } else {
+      const dx = rain.mouse.x - cx, dy = rain.mouse.y - cy, dist = Math.hypot(dx, dy) || 1;
+      const reach = Math.min(1, dist / (r.width * 0.9));
+      eye.tx = (dx / dist) * 66 * reach; eye.ty = (dy / dist) * 34 * reach;
+    }
+    const k = idle ? 0.35 : 0.16; // saccade = rapide
+    eye.x += (eye.tx - eye.x) * k; eye.y += (eye.ty - eye.y) * k;
+    eye.dil += (eye.tdil - eye.dil) * 0.1;
+    // clignement : fermeture rapide, réouverture plus lente
+    if (eye.blinkT >= 0) {
+      const t = (now - eye.blinkT) / 220;
+      eye.open = t < 0.4 ? 1 - t / 0.4 : t < 1 ? (t - 0.4) / 0.6 : 1;
+      if (t >= 1) eye.blinkT = -1;
+      eye.open *= eye.topen;
+    } else eye.open += (eye.topen - eye.open) * 0.2;
+    drawEye();
   }
   requestAnimationFrame(eyeFrame);
 }
+addEventListener('pointermove', () => { eye.lastMove = performance.now(); }, { passive: true });
+drawEye();
 requestAnimationFrame(eyeFrame);
 
 function blink() {
-  if (!reduced && !document.hidden) { eye.el.classList.add('blink'); setTimeout(() => eye.el.classList.remove('blink'), 170); }
-  setTimeout(blink, 2500 + Math.random() * 5000);
+  if (!reduced && !document.hidden) {
+    eye.blinkT = performance.now();
+    if (Math.random() < 0.2) setTimeout(() => { eye.blinkT = performance.now(); }, 260); // double clignement
+  }
+  setTimeout(blink, 2200 + Math.random() * 4800);
 }
-setTimeout(blink, 1800);
+setTimeout(blink, 1500);
 
 function eyeMood(mood) {
-  eye.el.classList.remove('angry', 'happy', 'scan');
-  void eye.el.getBoundingClientRect();
-  if (mood) eye.el.classList.add(mood);
-  if (mood === 'angry') { eye.tdil = 0.45; setTimeout(() => { eye.el.classList.remove('angry'); eye.tdil = 1; }, 1400); }
-  if (mood === 'happy') { eye.tdil = 1.6; setTimeout(() => { eye.el.classList.remove('happy'); eye.tdil = 1; }, 1600); }
+  eyeSvg.classList.remove('angry', 'happy', 'scan');
+  void eyeSvg.getBoundingClientRect();
+  if (mood) eyeSvg.classList.add(mood);
+  if (mood === 'angry') { eye.squint = 1; eye.tdil = 0.55; setTimeout(() => { eyeSvg.classList.remove('angry'); eye.squint = 0; eye.tdil = 1; }, 1300); }
+  if (mood === 'happy') { eye.topen = 1.12; eye.tdil = 1.55; setTimeout(() => { eyeSvg.classList.remove('happy'); eye.topen = 1; eye.tdil = 1; }, 1500); }
 }
-addEventListener('pointerdown', (e) => { if (e.target.closest('.hero-right')) eyeMood('scan'); });
+addEventListener('pointerdown', (e) => { if (e.target.closest('.hero-right')) { eyeMood('scan'); eye.blinkT = performance.now(); } });
+
+// Petits yeux (logo, bulle de chat) : l'iris suit la souris.
+function miniEyes() {
+  for (const m of document.querySelectorAll('.mini-eye')) {
+    const r = m.getBoundingClientRect();
+    if (!r.width) continue;
+    const dx = rain.mouse.x - (r.left + r.width / 2), dy = rain.mouse.y - (r.top + r.height / 2), d = Math.hypot(dx, dy) || 1;
+    const k = rain.mouse.x < -1e3 ? 0 : Math.min(1, d / 200);
+    m.querySelector('.me-iris').setAttribute('transform', `translate(${(18 + (dx / d) * 8 * k).toFixed(2)} ${(12 + (dy / d) * 3.6 * k).toFixed(2)})`);
+  }
+}
+addEventListener('pointermove', miniEyes, { passive: true });
+miniEyes();
 
 // ---------- session ----------
 // « Rester connecté » : la session vit dans localStorage (partagée entre onglets), sinon dans
@@ -368,15 +471,28 @@ function drawMe() {
     $('#quota-bar').classList.toggle('full', pct > 90);
     $('#quota-txt').textContent = `${formatSize(me.used)} / ${formatSize(me.quota)}`;
   }
+  // cartes du haut
+  $('#hello').textContent = me.owner ? 'Bonjour, owner' : `Pass ${me.label}${me.expires ? ` · encore ${fmtLeftDays(me.expires)}` : ' · à vie'}`;
+  if (me.quota == null) { $('#kpi-space').textContent = '∞'; $('#kpi-space-s').textContent = 'sans limite (owner)'; $('#kpi-space-bar').style.width = '0'; }
+  else {
+    $('#kpi-space').textContent = `${Math.round((me.used / me.quota) * 100)} %`;
+    $('#kpi-space-s').textContent = `${formatSize(me.used)} sur ${formatSize(me.quota)}`;
+    $('#kpi-space-bar').style.width = `${Math.min(100, (me.used / me.quota) * 100)}%`;
+  }
   drawOsintUsage();
+  if (!$('#tab-account').hidden) drawAccount();
 }
 
 // ---------- onglets ----------
+const TABS = { files: 'Fichiers', osint: 'OSINT', apps: 'Applications', account: 'Mon compte' };
 function setTab(name) {
+  if (!TABS[name]) name = 'files';
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
-  $('#tab-files').hidden = name !== 'files';
-  $('#tab-osint').hidden = name !== 'osint';
+  for (const t of Object.keys(TABS)) $(`#tab-${t}`).hidden = name !== t;
+  $('#page-title').textContent = TABS[name];
   if (name === 'osint') { initOsint(); drawOsintUsage(); }
+  if (name === 'apps') drawApps();
+  if (name === 'account') drawAccount();
   local.set('vault.tab', name);
 }
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
@@ -500,7 +616,10 @@ function render() {
   $('#legacy-n').textContent = `${legacy.length} fichier${legacy.length > 1 ? 's' : ''} (${formatSize(legacy.reduce((a, x) => a + x.size, 0))})`;
   const total = files.reduce((a, x) => a + x.size, 0);
   $('#stat-count').textContent = files.length;
-  $('#stat-size').textContent = formatSize(total);
+  $('#stat-size').textContent = `${formatSize(total)} au total`;
+  const mine = files.filter((x) => x.mine);
+  $('#kpi-mine').textContent = mine.length;
+  $('#kpi-pub').textContent = `${mine.filter((x) => x.pub).length} publiés · ${files.filter((x) => x.pub).length} visibles par tous`;
   const shownSize = results.reduce((a, x) => a + x.size, 0);
   const active = $('#search').value.trim() || f.type || f.size || f.date || f.tags.length;
   $('#reset').hidden = !active;
@@ -997,6 +1116,8 @@ let osintReady = false;
 function drawOsintUsage() {
   const el = $('#osint-usage');
   if (!el || !me) return;
+  $('#kpi-osint').textContent = me.osint.limit == null ? `${me.osint.used}` : `${me.osint.used} / ${me.osint.limit}`;
+  $('#kpi-osint-s').textContent = me.osint.limit == null ? "aujourd'hui · illimité" : "aujourd'hui";
   el.textContent = me.osint.limit == null ? `recherches illimitées · niveau ${me.label}` : `${me.osint.used} / ${me.osint.limit} recherches aujourd'hui · niveau ${me.label}`;
   el.classList.toggle('err', me.osint.limit != null && me.osint.used >= me.osint.limit);
 }
@@ -1062,6 +1183,134 @@ function initOsint() {
   $('#dir-search').addEventListener('input', renderDir);
   renderDir();
 }
+
+// ---------- applications ----------
+// Les autres outils de l'équipe. « embed » : s'ouvre dans le site (sinon : nouvel onglet).
+const APPS = [
+  {
+    id: 'obscura', name: 'Obscura', url: 'https://exiozz.github.io/obscura/', embed: true, glyph: '◐',
+    desc: 'Transfert de fichiers chiffré de bout en bout (AES-256-GCM), de PC à PC, sans limite de taille et sans rien stocker. La clé reste dans le lien.',
+    tags: ['pair à pair', 'sans limite', 'AES-256'],
+  },
+  {
+    id: 'secucrypt', name: 'SecuCrypt', url: 'https://secucrypt.vercel.app/', embed: true, glyph: '⬢',
+    desc: 'Outil de chiffrement de l\'équipe.',
+    tags: ['chiffrement'],
+  },
+];
+function drawApps() {
+  const box = $('#apps');
+  if (box.childElementCount) return;
+  box.innerHTML = APPS.map((a) => `
+    <article class="app-card" style="--glyph:'${a.glyph}'">
+      <div class="app-top"><span class="app-ico" aria-hidden="true">${a.glyph}</span><div><h3>${esc(a.name)}</h3><span class="app-host">${esc(new URL(a.url).host)}</span></div></div>
+      <p>${esc(a.desc)}</p>
+      <div class="app-tags">${a.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
+      <div class="app-actions">
+        ${a.embed ? `<button class="btn small primary" data-app="${a.id}">Ouvrir ici</button>` : ''}
+        <a class="btn small" href="${esc(a.url)}" target="_blank" rel="noopener">Nouvel onglet ↗</a>
+      </div>
+    </article>`).join('');
+}
+$('#apps').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-app]'); if (!b) return;
+  const a = APPS.find((x) => x.id === b.dataset.app);
+  $('#app-frame-title').textContent = a.name;
+  $('#app-frame-out').href = a.url;
+  $('#app-frame-el').src = a.url;
+  $('#app-frame').hidden = false;
+  $('#app-frame').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+});
+$('#app-frame-close').addEventListener('click', () => { $('#app-frame').hidden = true; $('#app-frame-el').src = 'about:blank'; });
+
+// ---------- mon compte ----------
+function drawAccount() {
+  const box = $('#account');
+  if (!me) { box.innerHTML = ''; return; }
+  const lim = (v, f) => (v == null ? 'illimité' : f(v));
+  const pct = me.quota ? Math.min(100, (me.used / me.quota) * 100) : 0;
+  const rows = me.owner
+    ? [['Statut', 'Owner : accès complet, tous les fichiers'], ['Connexion', 'code tournant du bot (/code)']]
+    : [
+      ['Niveau', me.label],
+      ['Fin du pass', me.expires ? `${new Date(me.expires * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })} (dans ${fmtLeftDays(me.expires)})` : 'à vie'],
+      ['Espace', `${formatSize(me.used)} sur ${formatSize(me.quota)}`],
+      ['Recherches OSINT', `${me.osint.used} aujourd'hui · ${lim(me.osint.limit, (v) => `${v} par jour`)}`],
+      ['Outils OSINT', me.tools == null ? 'tous' : `${me.tools} sur ${TOOLS.length}`],
+    ];
+  box.innerHTML = `
+    <section class="acc-card acc-hero tier-${esc(me.tier)}">
+      <div><span class="acc-k">Ton pass</span><h2>${esc(me.label)}</h2><p>${me.owner ? 'Tu gères les pass avec /pass sur le bot.' : me.expires ? `Valable encore ${fmtLeftDays(me.expires)}.` : 'Valable à vie.'}</p></div>
+      ${me.quota != null ? `<div class="ring" style="--p:${pct.toFixed(1)}"><b>${Math.round(pct)} %</b><span>espace</span></div>` : ''}
+    </section>
+    <section class="acc-card"><h3>Détails</h3><dl class="acc-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section>
+    <section class="acc-card"><h3>Prolonger ou changer de niveau</h3>
+      <p class="muted">Sur notre bot Discord : <code>/acheter</code> pour voir les offres, <code>/compte</code> pour ton abonnement. Un owner prolonge ou monte ton pass sans en changer.</p>
+      <div class="acc-actions"><a class="btn small primary" href="${esc(shop?.discord || '#tarifs')}" ${shop?.discord ? 'target="_blank" rel="noopener"' : ''}>Ouvrir Discord ↗</a><button class="btn small" data-goto-tab="osint">Outils OSINT</button></div>
+    </section>
+    <section class="acc-card"><h3>Sécurité</h3>
+      <p class="muted">Tes fichiers sont chiffrés dans ton navigateur avant l'envoi. Session : ${session?.remember ? 'gardée sur cet appareil (24 h max)' : 'oubliée à la fermeture de l\'onglet'}. Pass perdu ou volé ? Demande à un owner de le remplacer : l'ancien sera coupé tout de suite.</p>
+      <div class="acc-actions"><button class="btn small" data-logout>Se déconnecter</button></div>
+    </section>`;
+}
+$('#account').addEventListener('click', (e) => {
+  if (e.target.closest('[data-logout]')) logout();
+  const t = e.target.closest('[data-goto-tab]'); if (t) setTab(t.dataset.gotoTab);
+});
+
+// ---------- tarifs (page d'accueil) ----------
+let shop = null, shopDur = local.get('vault.dur', '30j');
+async function loadOffers() {
+  try {
+    const r = await fetch(`${API}/api/offers`);
+    if (!r.ok) throw new Error();
+    shop = await r.json();
+  } catch { shop = null; }
+  drawOffers();
+}
+function drawOffers() {
+  const plans = $('#plans');
+  if (!shop) {
+    $('#shop-intro').textContent = '';
+    $('#shop-payment').textContent = 'Les offres sont visibles sur notre bot Discord : tape /acheter.';
+    plans.innerHTML = '';
+    $('.durations').innerHTML = '';
+    $('#shop-discord').hidden = true;
+    return;
+  }
+  $('#shop-intro').textContent = shop.intro || '';
+  $('#shop-payment').textContent = shop.payment || '';
+  const link = $('#shop-discord');
+  link.hidden = false;
+  if (shop.discord) { link.href = shop.discord; link.target = '_blank'; } else { link.removeAttribute('href'); link.removeAttribute('target'); link.textContent = 'Tape /acheter sur notre bot Discord'; }
+  if (!shop.durations.some((d) => d.key === shopDur)) shopDur = shop.durations[0].key;
+  $('.durations').innerHTML = shop.durations.map((d) => `<button role="tab" data-dur="${d.key}" aria-selected="${d.key === shopDur}">${esc(d.label)}</button>`).join('');
+  const order = ['basique', 'pro', 'ultime'];
+  plans.innerHTML = order.filter((k) => shop.tiers[k]).map((k) => {
+    const t = shop.tiers[k], price = shop.prices?.[k]?.[shopDur];
+    const feats = [
+      [true, `${formatSize(t.quota)} de fichiers chiffrés`],
+      [true, t.osint == null ? 'Recherches OSINT illimitées' : `${t.osint} recherches OSINT par jour`],
+      [true, t.tools == null ? 'Tous les outils OSINT' : `${t.tools} outils OSINT`],
+      [t.tools == null, 'Annuaire + outils avancés'],
+      [true, 'Chat pair à pair + liens d\'invitation'],
+      [true, 'Publier et partager tes fichiers'],
+    ];
+    return `<article class="plan${k === 'pro' ? ' hot' : ''}">
+      ${k === 'pro' ? '<span class="plan-badge">le plus choisi</span>' : ''}
+      <h3>${esc(t.label)}</h3>
+      <p class="price">${price ? esc(price) : '<span class="muted">prix sur Discord</span>'}<small>${esc(shop.durations.find((d) => d.key === shopDur)?.label || '')}</small></p>
+      <ul>${feats.map(([ok, f]) => `<li class="${ok ? 'ok' : 'no'}">${esc(f)}</li>`).join('')}</ul>
+      <a class="btn ${k === 'pro' ? 'primary' : ''} wide" ${shop.discord ? `href="${esc(shop.discord)}" target="_blank" rel="noopener"` : 'href="#tarifs"'}>Choisir ${esc(t.label)}</a>
+    </article>`;
+  }).join('');
+}
+document.querySelector('.durations').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-dur]'); if (!b) return;
+  shopDur = b.dataset.dur; local.set('vault.dur', shopDur); drawOffers();
+});
+document.querySelector('.nav-login').addEventListener('click', (e) => { e.preventDefault(); scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' }); setTimeout(() => $('#pw').focus(), 350); });
+loadOffers();
 
 // ---------- chat pair à pair ----------
 const chat = initChat({ API, api, getSession: () => session, toast });

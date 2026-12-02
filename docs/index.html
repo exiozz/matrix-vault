@@ -15,11 +15,29 @@
   <canvas id="rain" aria-hidden="true"></canvas>
   <div class="vignette" aria-hidden="true"></div>
 
+  <!-- clip commun des petits yeux (logo, bulle de chat) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <clipPath id="mini-clip"><path d="M2 12 C 9 2.5, 27 2.5, 34 12 C 27 21.5, 9 21.5, 2 12 Z"/></clipPath>
+      <radialGradient id="mini-iris"><stop offset="0" stop-color="#ffd27a"/><stop offset=".45" stop-color="#ff3b3f"/><stop offset="1" stop-color="#5c0010"/></radialGradient>
+    </defs>
+  </svg>
+
   <div id="gate">
     <header class="nav">
-      <div class="logo"><span class="logo-eye" aria-hidden="true"><i></i></span>AXHUB<b>_</b></div>
+      <a class="logo" href="#top" aria-label="AXHUB, accueil">
+        <svg class="mini-eye" viewBox="0 0 36 24" aria-hidden="true"><path class="me-white" d="M2 12 C 9 2.5, 27 2.5, 34 12 C 27 21.5, 9 21.5, 2 12 Z"/><g clip-path="url(#mini-clip)"><g class="me-iris"><circle r="6.4" fill="url(#mini-iris)"/><circle r="2.7" fill="#000"/><circle cx="-2" cy="-2" r="1.2" fill="#fff"/></g></g><path class="me-lid" d="M2 12 C 9 2.5, 27 2.5, 34 12 C 27 21.5, 9 21.5, 2 12 Z"/></svg>
+        AXHUB<b>_</b>
+      </a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#features">Fonctionnalités</a>
+        <a href="#how">Comment ça marche</a>
+        <a href="#tarifs">Tarifs</a>
+        <a href="#faq">FAQ</a>
+      </nav>
       <div class="nav-right">
-        <span class="pill"><i class="dot"></i>chiffré de bout en bout</span>
+        <a class="pill" href="#tarifs"><i class="dot"></i>Acheter un pass</a>
+        <a class="btn small primary nav-login" href="#top">Se connecter</a>
         <span class="pill ghost" hidden>rotation <b id="rotate">--:--</b></span>
       </div>
     </header>
@@ -28,81 +46,199 @@
       <span>AES-256-GCM</span><span>GitHub ne voit que des octets aléatoires</span><span>pass de 30 symboles</span><span>noms, tags et tailles chiffrés</span><span>outils OSINT intégrés</span><span>chat pair à pair, rien n'est stocké</span>
     </div></div>
 
-    <div class="hero">
+    <div class="hero" id="top">
       <section class="hero-left">
-        <p class="eyebrow">// accès sur pass · OSINT · stockage chiffré</p>
-        <h1>Ce qui entre ici,<br><em>personne</em><br>ne le voit.</h1>
-        <p class="lead">Ton espace de fichiers chiffrés, des outils OSINT et un chat en direct. Accès avec un pass : <b>/acheter</b> sur notre bot Discord.</p>
+        <p class="eyebrow"><span class="eyebrow-dot"></span>accès sur pass · OSINT · stockage chiffré</p>
+        <h1>Ce qui entre ici,<br><em>personne</em> ne le voit.</h1>
+        <p class="lead">Un espace de fichiers chiffrés, des outils OSINT et un chat en direct, réunis au même endroit. Ni GitHub, ni le serveur ne peuvent lire ce que tu y mets.</p>
 
-        <!-- 1. code Discord -->
         <main id="login" class="screen" hidden>
           <form id="login-form" class="gate" autocomplete="off">
-            <label for="pw" class="prompt"><span>›</span> ton pass <i id="pw-count" class="count">0/30</i></label>
+            <label for="pw" class="prompt">Ton pass <i id="pw-count" class="count">0/30</i></label>
             <div class="field">
+              <svg class="field-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="4.5" y="11" width="15" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
               <input id="pw" name="pw" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="one-time-code" enterkeyhint="go" placeholder="colle ton pass ici" maxlength="400" aria-describedby="login-msg" autofocus>
               <button type="button" id="pw-eye" class="link">masquer</button>
             </div>
-            <label class="remember"><input type="checkbox" id="remember"> rester connecté sur cet appareil <span class="muted">(24 h max)</span></label>
-            <button type="submit" class="btn primary">Se connecter <span aria-hidden="true">→</span></button>
+            <div class="gate-row">
+              <label class="remember"><input type="checkbox" id="remember"> rester connecté <span class="muted">(24 h max)</span></label>
+              <a class="link" href="#tarifs">pas de pass ?</a>
+            </div>
+            <button type="submit" class="btn primary wide">Se connecter <span aria-hidden="true">→</span></button>
             <p id="login-msg" class="msg" role="status"></p>
-            <p class="hint">Pas encore de pass ? <b>/acheter</b> sur le bot Discord. Le même pass sert ici et sur le bot (<b>/connexion</b>). Majuscules, minuscules et symboles comptent ; tu peux coller le message du bot en entier.</p>
           </form>
         </main>
 
+        <ul class="hero-stats" aria-label="En bref">
+          <li><b>AES-256</b><span>chiffré dans ton navigateur</span></li>
+          <li><b>0 octet</b><span>lisible par GitHub</span></li>
+          <li><b>P2P</b><span>chat sans serveur de messages</span></li>
+        </ul>
       </section>
 
       <section class="hero-right" aria-hidden="true">
-        <span class="badge b1">✓ 0 octet lisible par GitHub</span>
-        <span class="badge b2">✓ AES-256 · bout en bout</span>
-        <span class="badge b3">◉ il te regarde</span>
-        <svg class="eye" viewBox="0 0 400 400" aria-hidden="true">
+        <span class="badge b1"><i>✓</i> 0 octet lisible par GitHub</span>
+        <span class="badge b2"><i>✓</i> AES-256 · bout en bout</span>
+        <span class="badge b3"><i>◉</i> il te regarde</span>
+        <svg class="eye" viewBox="0 0 440 440" aria-hidden="true">
           <defs>
-            <radialGradient id="disc" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#ff2a40"/><stop offset=".62" stop-color="#d0021b"/><stop offset="1" stop-color="#5c0010"/></radialGradient>
-            <radialGradient id="iris" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff1a8"/><stop offset=".18" stop-color="#ff8a3d"/><stop offset=".45" stop-color="#ff1f3d"/><stop offset=".85" stop-color="#6b0014"/><stop offset="1" stop-color="#1a0005"/></radialGradient>
-            <radialGradient id="sclera" cx="50%" cy="50%" r="55%"><stop offset="0" stop-color="#2a0910"/><stop offset="1" stop-color="#070103"/></radialGradient>
-            <clipPath id="almond"><path d="M52 200 Q200 62 348 200 Q200 338 52 200 Z"/></clipPath>
-            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+            <radialGradient id="e-disc" cx="50%" cy="42%" r="62%"><stop offset="0" stop-color="#ff3a4c"/><stop offset=".55" stop-color="#d40421"/><stop offset=".85" stop-color="#7d0014"/><stop offset="1" stop-color="#3d000a"/></radialGradient>
+            <radialGradient id="e-sheen" cx="38%" cy="28%" r="45%"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+            <linearGradient id="e-sclera" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#030001"/><stop offset=".32" stop-color="#1d050a"/><stop offset=".68" stop-color="#1d050a"/><stop offset="1" stop-color="#030001"/></linearGradient>
+            <radialGradient id="e-sclera-side" cx="50%" cy="50%" r="50%"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></radialGradient>
+            <radialGradient id="e-iris" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#fff2b8"/><stop offset=".2" stop-color="#ffc05a"/><stop offset=".38" stop-color="#ff6a2b"/>
+              <stop offset=".58" stop-color="#e8102e"/><stop offset=".82" stop-color="#7a0016"/><stop offset="1" stop-color="#1e0006"/>
+            </radialGradient>
+            <radialGradient id="e-pupil" cx="50%" cy="50%" r="50%"><stop offset=".78" stop-color="#000"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+            <linearGradient id="e-lidshadow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".9"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+            <clipPath id="e-clip"><path class="e-shape"/></clipPath>
+            <filter id="e-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2"/></filter>
+            <filter id="e-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
           </defs>
-          <circle class="eye-disc" cx="200" cy="200" r="172" fill="url(#disc)"/>
-          <g class="eye-ring r1"><circle cx="200" cy="200" r="188" fill="none" stroke="#ff3048" stroke-width="1.5" stroke-dasharray="2 10" opacity=".7"/></g>
-          <g class="eye-ring r2"><circle cx="200" cy="200" r="196" fill="none" stroke="#ff3048" stroke-width="1" stroke-dasharray="60 24 8 24" opacity=".45"/></g>
-          <circle class="eye-scan" cx="200" cy="200" r="172" fill="none" stroke="#ffd0d6" stroke-width="2" opacity="0"/>
-          <g class="eye-lid">
-            <path d="M52 200 Q200 62 348 200 Q200 338 52 200 Z" fill="url(#sclera)" stroke="#ff4a5e" stroke-width="3" filter="url(#glow)"/>
-            <g clip-path="url(#almond)">
-              <g class="eye-iris">
-                <circle r="70" fill="url(#iris)"/>
-                <g class="eye-fibers"></g>
-                <circle r="70" fill="none" stroke="#14000488" stroke-width="6"/>
-                <ellipse class="eye-pupil" rx="20" ry="34" fill="#050002"/>
-                <circle cx="-22" cy="-24" r="9" fill="#fff" opacity=".85"/>
-                <circle cx="18" cy="20" r="4" fill="#fff" opacity=".4"/>
-              </g>
-            </g>
+          <g class="e-hud">
+            <circle cx="220" cy="220" r="214" fill="none" stroke="#ff3048" stroke-opacity=".18"/>
+            <g class="e-ticks"></g>
+            <g class="e-ring r1"><circle cx="220" cy="220" r="200" fill="none" stroke="#ff3048" stroke-width="1.5" stroke-dasharray="1 9" stroke-opacity=".75"/></g>
+            <g class="e-ring r2"><circle cx="220" cy="220" r="207" fill="none" stroke="#ff3048" stroke-width="2" stroke-dasharray="70 30 6 30 120 40" stroke-opacity=".5" stroke-linecap="round"/></g>
           </g>
+          <circle class="e-disc" cx="220" cy="220" r="186" fill="url(#e-disc)"/>
+          <circle cx="220" cy="220" r="186" fill="none" stroke="#ff8a96" stroke-opacity=".35" stroke-width="1.5"/>
+          <circle cx="220" cy="220" r="186" fill="url(#e-sheen)"/>
+          <circle class="e-scan" cx="220" cy="220" r="186" fill="none" stroke="#ffe0e4" stroke-width="2" opacity="0"/>
+          <!-- orbite sombre autour de l'œil -->
+          <path class="e-socket" fill="#2a0008" fill-opacity=".55" filter="url(#e-soft)"/>
+          <path class="e-shape e-white" fill="url(#e-sclera)"/>
+          <g clip-path="url(#e-clip)">
+            <ellipse cx="220" cy="220" rx="160" ry="120" fill="url(#e-sclera-side)"/>
+            <g class="e-iris">
+              <circle r="76" fill="url(#e-iris)"/>
+              <g class="e-fibers"></g>
+              <path class="e-collarette" fill="none" stroke="#ffd98a" stroke-opacity=".45" stroke-width="2.2"/>
+              <circle r="73" fill="none" stroke="#0d0003" stroke-width="10" stroke-opacity=".85" filter="url(#e-soft)"/>
+              <circle class="e-pupil" r="25" fill="url(#e-pupil)"/>
+              <ellipse cx="-27" cy="-28" rx="13" ry="9" transform="rotate(-30 -27 -28)" fill="#fff" fill-opacity=".85" filter="url(#e-soft)"/>
+              <circle cx="-30" cy="-31" r="4.5" fill="#fff"/>
+              <circle cx="24" cy="26" r="3.2" fill="#fff" fill-opacity=".45"/>
+            </g>
+            <rect class="e-lidshadow" x="40" width="360" height="70" fill="url(#e-lidshadow)"/>
+          </g>
+          <path class="e-crease" fill="none" stroke="#2a0008" stroke-width="3" stroke-linecap="round" stroke-opacity=".55"/>
+          <g class="e-lashes" stroke="#0b0002" stroke-width="3" stroke-linecap="round"></g>
+          <path class="e-rim-low" fill="none" stroke="#ff5c6e" stroke-width="2" stroke-opacity=".7"/>
+          <path class="e-rim-up" fill="none" stroke="#0b0002" stroke-width="7" stroke-linecap="round"/>
+          <path class="e-rim-glow" fill="none" stroke="#ff4a5e" stroke-width="2" filter="url(#e-glow)"/>
         </svg>
       </section>
     </div>
+
+    <section id="features" class="section">
+      <p class="kicker">Fonctionnalités</p>
+      <h2>Tout ce qu'il faut, rien qui fuit.</h2>
+      <div class="features">
+        <article class="feature">
+          <span class="f-ico"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+          <h3>Coffre chiffré</h3>
+          <p>Tes fichiers sont chiffrés dans ton navigateur avant l'envoi : contenu, noms, tags, et même la taille réelle. Jusqu'à 2 Go par fichier, aperçu intégré.</p>
+        </article>
+        <article class="feature">
+          <span class="f-ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/><path d="M8.5 11h5M11 8.5v5"/></svg></span>
+          <h3>Outils OSINT</h3>
+          <p>DNS, WHOIS, IP, sous-domaines, archives web, e-mail, pseudos, dorks, recherche d'image… plus un annuaire de plus de 100 outils publics.</p>
+        </article>
+        <article class="feature">
+          <span class="f-ico"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg></span>
+          <h3>Chat pair à pair</h3>
+          <p>Discute en direct avec les autres membres, ou invite quelqu'un avec un lien privé. Les messages vont directement d'un navigateur à l'autre, rien n'est stocké.</p>
+        </article>
+        <article class="feature">
+          <span class="f-ico"><svg viewBox="0 0 24 24"><path d="M12 2l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 15.3 6.8 18.1l1-5.8L3.5 8.2l5.9-.9z"/></svg></span>
+          <h3>Partage à la demande</h3>
+          <p>Tout est privé par défaut. Un clic sur 🌐 et ton fichier devient visible par tous les membres ; un autre clic et il redevient privé.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="how" class="section">
+      <p class="kicker">Comment ça marche</p>
+      <h2>Trois étapes, deux minutes.</h2>
+      <ol class="steps">
+        <li><b>1</b><h3>Choisis ton pass</h3><p>Regarde les <a href="#tarifs">tarifs</a>, puis tape <code>/acheter</code> sur notre bot Discord.</p></li>
+        <li><b>2</b><h3>Reçois ton pass</h3><p>Une fois le paiement vérifié, un owner t'envoie ton pass de 30 caractères.</p></li>
+        <li><b>3</b><h3>Connecte-toi</h3><p>Colle ton pass <a href="#top">ici</a>, et sur le bot avec <code>/connexion</code>. C'est tout.</p></li>
+      </ol>
+    </section>
+
+    <section id="tarifs" class="section">
+      <p class="kicker">Tarifs</p>
+      <h2>Un pass, trois niveaux.</h2>
+      <p id="shop-intro" class="section-lead"></p>
+      <div class="durations" role="tablist" aria-label="Durée du pass"></div>
+      <div class="plans" id="plans"></div>
+      <div class="pay">
+        <div><h3>Comment payer</h3><p id="shop-payment">Chargement…</p></div>
+        <a id="shop-discord" class="btn primary" href="#" target="_blank" rel="noopener">Acheter sur Discord <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+
+    <section id="faq" class="section">
+      <p class="kicker">FAQ</p>
+      <h2>Questions fréquentes</h2>
+      <div class="faq">
+        <details><summary>Qui peut voir mes fichiers ?</summary><p>Toi seul, tant que tu ne les publies pas. Ils sont chiffrés dans ton navigateur avant l'envoi : GitHub, qui les stocke, ne voit que des octets aléatoires. Un fichier publié (🌐) devient visible par les membres connectés.</p></details>
+        <details><summary>Que se passe-t-il à la fin de mon pass ?</summary><p>Tu es déconnecté et tu ne peux plus te reconnecter tant qu'il n'est pas prolongé. Demande une prolongation à un owner, ou prends un pass à vie.</p></details>
+        <details><summary>J'ai perdu mon pass.</summary><p>Il n'est jamais stocké en clair, donc personne ne peut te le redonner. Contacte un owner : il peut supprimer l'ancien et t'en créer un nouveau.</p></details>
+        <details><summary>Le chat est-il enregistré ?</summary><p>Non. Les messages passent directement entre les navigateurs et disparaissent quand tu fermes la page. Les personnes du salon peuvent voir ton adresse IP, comme dans tout échange pair à pair.</p></details>
+        <details><summary>Les outils OSINT, c'est légal ?</summary><p>Ils n'interrogent que des sources publiques. Respecte la vie privée des gens et le RGPD : pas de harcèlement, pas de doxxing.</p></details>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span>AXHUB<b>_</b></span>
+      <span class="muted">chiffré de bout en bout · rien n'est revendu, rien n'est lu</span>
+      <a class="link" href="#top">haut de page ↑</a>
+    </footer>
   </div>
 
   <!-- APP -->
   <div id="app" class="screen" hidden>
-    <header class="bar">
-      <div class="brand"><span class="logo-eye" aria-hidden="true"><i></i></span>AXHUB<b>_</b></div>
-      <nav class="tabs" role="tablist">
-        <button role="tab" id="tab-btn-files" aria-controls="tab-files" aria-selected="true" data-tab="files">fichiers</button>
-        <button role="tab" id="tab-btn-osint" aria-controls="tab-osint" aria-selected="false" data-tab="osint">osint</button>
+    <aside class="side">
+      <div class="brand"><svg class="mini-eye" viewBox="0 0 36 24" aria-hidden="true"><path class="me-white" d="M2 12 C 9 2.5, 27 2.5, 34 12 C 27 21.5, 9 21.5, 2 12 Z"/><g clip-path="url(#mini-clip)"><g class="me-iris"><circle r="6.4" fill="url(#mini-iris)"/><circle r="2.7" fill="#000"/><circle cx="-2" cy="-2" r="1.2" fill="#fff"/></g></g><path class="me-lid" d="M2 12 C 9 2.5, 27 2.5, 34 12 C 27 21.5, 9 21.5, 2 12 Z"/></svg>AXHUB<b>_</b></div>
+      <nav class="tabs" role="tablist" aria-label="Sections">
+        <button role="tab" id="tab-btn-files" aria-controls="tab-files" aria-selected="true" data-tab="files"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Fichiers</span></button>
+        <button role="tab" id="tab-btn-osint" aria-controls="tab-osint" aria-selected="false" data-tab="osint"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><span>OSINT</span></button>
+        <button role="tab" id="tab-btn-apps" aria-controls="tab-apps" aria-selected="false" data-tab="apps"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/></svg><span>Applications</span></button>
+        <button role="tab" id="tab-btn-account" aria-controls="tab-account" aria-selected="false" data-tab="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg><span>Mon compte</span></button>
       </nav>
-      <div class="stats"><span id="stat-count">0</span> fichiers · <span id="stat-size">0 o</span>
-        <span id="live" class="live" title="La liste se met à jour toute seule (actions du bot comprises)">direct</span></div>
-      <div class="session"><span id="acct" class="acct"></span><span id="quota" class="quota" hidden title="Espace utilisé"><i><b id="quota-bar"></b></i><span id="quota-txt"></span></span><span class="sess-left">session <b id="session-left">--:--</b></span> <button id="logout" class="link">déconnexion</button></div>
-    </header>
+      <div class="side-foot">
+        <div class="side-acct"><span id="acct" class="acct"></span>
+          <span id="quota" class="quota" hidden title="Espace utilisé"><i><b id="quota-bar"></b></i><span id="quota-txt"></span></span>
+        </div>
+        <div class="side-sess"><span class="sess-left">session <b id="session-left">--:--</b></span><button id="logout" class="link">déconnexion</button></div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div>
+          <p class="hello" id="hello">Bienvenue</p>
+          <h1 class="page-title" id="page-title">Fichiers</h1>
+        </div>
+        <div class="stats"><span id="live" class="live" title="La liste se met à jour toute seule">en direct</span></div>
+      </header>
+
+      <section class="kpis" aria-label="Résumé">
+        <div class="kpi"><span class="kpi-l">Fichiers</span><b id="stat-count">0</b><span class="kpi-s" id="stat-size">0 o</span></div>
+        <div class="kpi"><span class="kpi-l">Mes fichiers</span><b id="kpi-mine">0</b><span class="kpi-s" id="kpi-pub">0 publiés</span></div>
+        <div class="kpi"><span class="kpi-l">Espace</span><b id="kpi-space">—</b><span class="kpi-s" id="kpi-space-s"></span><i class="kpi-bar"><b id="kpi-space-bar"></b></i></div>
+        <div class="kpi"><span class="kpi-l">Recherches OSINT</span><b id="kpi-osint">—</b><span class="kpi-s" id="kpi-osint-s">aujourd'hui</span></div>
+      </section>
 
     <!-- FICHIERS -->
     <main id="tab-files" role="tabpanel" aria-labelledby="tab-btn-files">
       <label id="drop" class="drop" tabindex="0">
         <input id="file-input" type="file" multiple hidden>
-        <span class="drop-big">déposer des fichiers</span>
+        <span class="drop-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span><span class="drop-big">Dépose tes fichiers ici</span>
         <span class="drop-small">ou cliquer · max 2 Go par fichier · chiffré dans ton navigateur</span>
       </label>
       <div class="upload-opts">
@@ -158,15 +294,31 @@
 
     <!-- OSINT -->
     <main id="tab-osint" role="tabpanel" aria-labelledby="tab-btn-osint" hidden>
-      <p class="osint-note">// sources publiques uniquement. Respecte la vie privée des gens et le RGPD : pas de harcèlement, pas de doxxing.</p>
-      <h2 class="sec">&gt; outils intégrés <span id="osint-usage" class="osint-usage"></span></h2>
+      <p class="osint-note">Sources publiques uniquement. Respecte la vie privée des gens et le RGPD : pas de harcèlement, pas de doxxing.</p>
+      <h2 class="sec">Outils intégrés <span id="osint-usage" class="osint-usage"></span></h2>
       <div id="tools" class="tools"></div>
       <div class="dir-head">
-        <h2 class="sec">&gt; annuaire <span id="dir-count"></span></h2>
+        <h2 class="sec">Annuaire <span id="dir-count"></span></h2>
         <input id="dir-search" type="search" placeholder="filtrer… (ex : satellite, email, entreprise)" aria-label="Filtrer l'annuaire">
       </div>
       <div id="directory" class="directory"></div>
     </main>
+
+    <!-- APPLICATIONS -->
+    <main id="tab-apps" role="tabpanel" aria-labelledby="tab-btn-apps" hidden>
+      <p class="section-lead">Les autres outils de l'équipe, utilisables directement d'ici.</p>
+      <div class="apps" id="apps"></div>
+      <div class="app-frame" id="app-frame" hidden>
+        <div class="app-frame-bar"><b id="app-frame-title"></b><span class="spacer"></span><a id="app-frame-out" class="btn small" target="_blank" rel="noopener">ouvrir dans un onglet ↗</a><button id="app-frame-close" class="btn small">fermer</button></div>
+        <iframe id="app-frame-el" title="Application" referrerpolicy="no-referrer" allow="clipboard-write"></iframe>
+      </div>
+    </main>
+
+    <!-- COMPTE -->
+    <main id="tab-account" role="tabpanel" aria-labelledby="tab-btn-account" hidden>
+      <div class="account" id="account"></div>
+    </main>
+    </div>
   </div>
 
   <dialog id="preview" class="preview" aria-labelledby="pv-title">

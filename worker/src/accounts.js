@@ -32,6 +32,7 @@ export class Accounts extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS passes (
       id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, tier TEXT NOT NULL, created INTEGER NOT NULL,
       expires INTEGER, note TEXT, discord TEXT, revoked INTEGER NOT NULL DEFAULT 0)`);
+    this.sql.exec('CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS usage (id TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (id, day, kind))');
   }
 
@@ -104,6 +105,36 @@ export class Accounts extends DurableObject {
     this.sql.exec('DELETE FROM usage WHERE day < ?', new Date(Date.now() - 3 * 86400e3).toISOString().slice(0, 10));
     return { ok: true, used: cur + 1, limit };
   }
+  // ---------- boutique : prix et moyen de paiement (réglés par les owners avec /boutique) ----------
+  getShop() {
+    const get = (k, d) => { const r = this.sql.exec('SELECT v FROM settings WHERE k = ?', k).toArray()[0]; return r ? JSON.parse(r.v) : d; };
+    return {
+      prices: get('prices', {}),
+      payment: get('payment', 'Paiement à voir avec un owner sur Discord.'),
+      discord: get('discord', ''),
+      intro: get('intro', 'Un pass donne accès au site (fichiers chiffrés, outils OSINT, chat) et au bot.'),
+    };
+  }
+  setShop(patch) {
+    const put = (k, v) => this.sql.exec('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, JSON.stringify(v));
+    if (typeof patch.payment === 'string') put('payment', patch.payment.slice(0, 1000));
+    if (typeof patch.intro === 'string') put('intro', patch.intro.slice(0, 300));
+    if (typeof patch.discord === 'string') {
+      const u = patch.discord.trim();
+      if (u && !/^https:\/\/(discord\.gg|(www\.)?discord\.com)\//.test(u)) throw new Error('Lien Discord attendu (https://discord.gg/…)');
+      put('discord', u);
+    }
+    if (patch.price) {
+      const { tier, duration, price } = patch.price;
+      if (!TIERS[tier] || !(duration in DURATIONS)) throw new Error('Niveau ou durée inconnus');
+      const prices = this.getShop().prices;
+      prices[tier] = prices[tier] || {};
+      if (price == null || String(price).trim() === '') delete prices[tier][duration]; else prices[tier][duration] = String(price).trim().slice(0, 20);
+      put('prices', prices);
+    }
+    return this.getShop();
+  }
+
   used(id, kind) { return this.sql.exec('SELECT n FROM usage WHERE id = ? AND day = ? AND kind = ?', id, today(), kind).toArray()[0]?.n || 0; }
 }
 

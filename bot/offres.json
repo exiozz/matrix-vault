@@ -1,9 +1,0 @@
-{
-  "intro": "Un pass donne accès au site (fichiers chiffrés, outils OSINT, chat) et au bot.",
-  "paiement": "Paie par PayPal (ami/proche) à **ton-paypal@exemple.com**, puis envoie la capture du paiement en MP à un owner. Ton pass arrive dans la foulée.",
-  "prix": {
-    "basique": { "1j": "1 €", "7j": "3 €", "30j": "8 €", "vie": "25 €" },
-    "pro": { "1j": "2 €", "7j": "6 €", "30j": "15 €", "vie": "45 €" },
-    "ultime": { "1j": "4 €", "7j": "10 €", "30j": "25 €", "vie": "80 €" }
-  }
-}
