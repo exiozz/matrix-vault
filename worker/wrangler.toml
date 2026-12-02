@@ -8,4 +8,5 @@ ALLOWED_ORIGIN = "https://exiozz.github.io"
 
 # Secrets (npx wrangler secret put <NOM>) :
 #   GH_TOKEN  token GitHub fine-grained, Contents: Read & write sur exiozz/vault-data uniquement
-#   SEED      longue chaîne aléatoire : génère les codes et signe sessions/liens — la même dans bot/.env
+#   SEED      longue chaîne aléatoire : génère les codes (30 symboles) et signe sessions/liens — la même dans bot/.env
+# Les fichiers sont chiffrés dans le navigateur avec la phrase secrète : le Worker ne la voit jamais.
