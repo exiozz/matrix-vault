@@ -11,11 +11,20 @@ class_name = "ChatRoom"
 tag = "v1"
 new_sqlite_classes = ["ChatRoom"]
 
+# Bot Discord : nouveau code en MP toutes les 30 min (alignées sur la rotation)
+[triggers]
+crons = ["0,30 * * * *"]
+
 [vars]
 GH_REPO = "exiozz/vault-data"
 ALLOWED_ORIGIN = "https://exiozz.github.io"
+SITE_URL = "https://exiozz.github.io/matrix-vault/"
 
 # Secrets (npx wrangler secret put <NOM>) :
 #   GH_TOKEN  token GitHub fine-grained, Contents: Read & write sur exiozz/vault-data uniquement
-#   SEED      longue chaîne aléatoire : génère les codes (30 symboles) et signe sessions/liens — la même dans bot/.env
+#   SEED                longue chaîne aléatoire : génère les codes (30 symboles) et signe sessions/liens
+#   DISCORD_TOKEN       token du bot (Discord Developer Portal → Bot → Reset Token)
+#   DISCORD_PUBLIC_KEY  clé publique de l'application (General Information → Public Key)
+#   DISCORD_APP_ID      ID de l'application (General Information → Application ID)
+#   OWNER_IDS           ton ID Discord (plusieurs : séparés par des virgules)
 # Les fichiers sont chiffrés dans le navigateur avec la phrase secrète : le Worker ne la voit jamais.

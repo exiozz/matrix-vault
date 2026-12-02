@@ -4,6 +4,8 @@ import {
   checkRoom, downloadFile, fileLink, listFiles, makeRoom, makeSession, refreshSession, updateFile, uploadPart,
 } from './core.js';
 
+import { handleInteraction, rotate } from './discord.js';
+
 export { ChatRoom } from './chat.js';
 
 function cors(env) {
@@ -34,6 +36,9 @@ async function route(request, env, ctx) {
   const p = url.pathname.replace(/\/+$/, '');
   const m = request.method;
   let r;
+
+  // Bot Discord (commandes slash) : Discord appelle cette adresse, signée en Ed25519.
+  if (m === 'POST' && p === '/api/discord') return handleInteraction(request, env, ctx);
 
   if (m === 'POST' && p === '/api/login') {
     const ip = request.headers.get('cf-connecting-ip') || 'local';
@@ -109,6 +114,9 @@ async function route(request, env, ctx) {
 }
 
 export default {
+  // Toutes les 30 min : nouveau code en MP (et mise à jour des commandes du bot si besoin).
+  async scheduled(event, env, ctx) { ctx.waitUntil(rotate(env)); },
+
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
     let res;
