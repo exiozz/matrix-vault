@@ -175,14 +175,17 @@ function ghHeaders(env, extra = {}) {
 let canonicalRepo = null;
 async function repoName(env) {
   if (!canonicalRepo) {
-    const r = await gh(env, '');
+    const res = await fetch(`${env.GH_API || 'https://api.github.com'}/repos/${env.GH_REPO}`, { headers: ghHeaders(env) });
+    const r = res.ok ? await res.json() : null;
     canonicalRepo = r?.full_name || env.GH_REPO;
   }
   return canonicalRepo;
 }
 
+// Toutes les requêtes passent par le nom actuel du dépôt : après un renommage, GitHub redirige,
+// et une redirection perd les identifiants (téléchargements) ou le corps de la requête (envois).
 async function gh(env, path, init = {}) {
-  const res = await fetch(`${env.GH_API || 'https://api.github.com'}/repos/${env.GH_REPO}${path}`, { ...init, headers: ghHeaders(env, init.headers) });
+  const res = await fetch(`${env.GH_API || 'https://api.github.com'}/repos/${await repoName(env)}${path}`, { ...init, headers: ghHeaders(env, init.headers) });
   if (!res.ok) throw new HttpError(res.status === 404 ? 404 : 502, `GitHub ${res.status}: ${await res.text()}`);
   return res.status === 204 ? null : res.json();
 }
@@ -387,11 +390,17 @@ function inlineType(meta) {
 /** Lit un morceau entier ou une plage [from, to] via l'URL signée de GitHub. */
 async function fetchPart(env, asset, from, to, whole) {
   const range = whole ? {} : { Range: `bytes=${from}-${to}` };
-  const r1 = await fetch(`${env.GH_API || 'https://api.github.com'}/repos/${env.GH_REPO}/releases/assets/${asset.id}`, {
+  const r1 = await fetch(`${env.GH_API || 'https://api.github.com'}/repos/${await repoName(env)}/releases/assets/${asset.id}`, {
     headers: ghHeaders(env, { Accept: 'application/octet-stream', ...range }),
     redirect: 'manual',
   });
-  const loc = r1.headers.get('location');
+  let loc = r1.headers.get('location');
+  // redirection vers l'API GitHub elle-même (dépôt renommé) : on la suit avec les identifiants
+  if (loc && new URL(loc).host === new URL(env.GH_API || 'https://api.github.com').host) {
+    const r0 = await fetch(loc, { headers: ghHeaders(env, { Accept: 'application/octet-stream', ...range }), redirect: 'manual' });
+    loc = r0.headers.get('location');
+    if (!loc) return r0.body;
+  }
   // L'URL signée de GitHub ne doit pas recevoir le token.
   const r2 = loc ? await fetch(loc, { headers: range }) : r1;
   if (!r2.body || (whole ? r2.status !== 200 : r2.status !== 206)) throw new Error(`Lecture du morceau ${asset.name} : ${r2.status}`);
