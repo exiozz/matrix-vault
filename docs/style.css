@@ -1233,3 +1233,14 @@ button.row-name:hover { text-shadow: none; }
 .fe-src:has(.src-arch) { grid-template-columns: 1fr auto auto; }
 .fi-meta { flex-shrink: 0; }
 .fiche-item { min-width: 0; }
+
+/* proches & relations */
+.fe-rels { display: flex !important; flex-direction: column; }
+.fe-rel-row { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.fe-rel-row:last-of-type { border-bottom: 0; }
+.fe-rel-row.edit { grid-template-columns: 160px 1fr 1fr 1.2fr 30px 30px; }
+.fe-rel-row input, .fe-rel-row select { padding: 8px 10px; font-size: 13px; }
+.rel-role { font: 600 12px var(--font); color: var(--fg-dim); text-transform: capitalize; }
+.rel-name { font-weight: 600; }
+.fe-rel-row .fe-rel { grid-column: 2; }
+@media (max-width: 900px) { .fe-rel-row.edit { grid-template-columns: 1fr 1fr auto; } .fe-rel-row.edit select, .fe-rel-row.edit [data-relnote] { grid-column: span 2; } }

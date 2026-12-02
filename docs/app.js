@@ -1246,7 +1246,7 @@ const FSTATUS = [['en-cours', 'En cours'], ['a-verifier', 'À vérifier'], ['con
 /** Complète une fiche ancienne avec les nouvelles rubriques. */
 function normFiche(d) {
   d.fields ||= []; d.tags ||= []; d.sources ||= []; d.links ||= [];
-  d.accounts ||= []; d.events ||= []; d.files ||= []; d.status ||= 'en-cours';
+  d.accounts ||= []; d.events ||= []; d.files ||= []; d.status ||= 'en-cours'; d.relatives ||= [];
   return d;
 }
 let fiches = [];          // fiches lisibles : { rid, uid, mine, pub, data }
@@ -1285,7 +1285,7 @@ async function loadFiches() {
   $('#mod-fiches').textContent = `${fiches.length} fiche${fiches.length > 1 ? 's' : ''} · carte des liens`;
 }
 
-const ficheText = (d) => norm([d.title, d.subtitle, ftype(d.type).label, ...(d.fields || []).flatMap((f) => [f.k, f.v]), ...(d.tags || []), d.notes, ...(d.sources || []), ...(d.accounts || []).flatMap((a) => [a.p, a.u]), ...(d.events || []).map((e) => e.t)].join(' '));
+const ficheText = (d) => norm([d.title, d.subtitle, ftype(d.type).label, ...(d.fields || []).flatMap((f) => [f.k, f.v]), ...(d.tags || []), d.notes, ...(d.sources || []), ...(d.accounts || []).flatMap((a) => [a.p, a.u]), ...(d.events || []).map((e) => e.t), ...(d.relatives || []).flatMap((r) => [r.role, r.name, r.note])].join(' '));
 
 function drawFicheList() {
   const q = norm($('#fiche-q').value.trim()), t = $('#fiche-type-f').value;
@@ -1368,6 +1368,21 @@ function drawFicheEditor() {
         <textarea data-k="notes" rows="8" placeholder="Ce que tu sais, hypothèses, contexte…" ${dis}>${esc(fcur.notes || '')}</textarea>
         <h4>Tags</h4>
         <input data-k="tags" value="${esc((fcur.tags || []).join(', '))}" placeholder="ex : enquête-x, prioritaire" ${dis}>`)}
+      ${card('Proches &amp; relations', `
+        ${fcur.relatives.map((r, i) => {
+          const o = r.to && fiches.find((x) => x.uid === r.to);
+          return ro
+            ? `<div class="fe-rel-row"><span class="rel-role">${esc(r.role || 'proche')}</span><span class="rel-name">${o ? `<button class="link" data-fiche="${esc(r.to)}">${esc(r.name || o.data.title)}</button>` : esc(r.name || '—')}</span>${r.note ? `<span class="fe-rel">${esc(r.note)}</span>` : ''}</div>`
+            : `<div class="fe-rel-row edit">
+                <input data-relrole="${i}" value="${esc(r.role)}" placeholder="lien (mère, ami…)" list="kin-list" aria-label="Lien">
+                <input data-relname="${i}" value="${esc(r.name)}" placeholder="nom" aria-label="Nom">
+                <select data-relto="${i}" aria-label="Fiche reliée"><option value="">— pas de fiche —</option>${fiches.filter((x) => x.uid !== fcur.uid && !x.broken).map((x) => `<option value="${esc(x.uid)}" ${x.uid === r.to ? 'selected' : ''}>${esc(x.data.title || 'Sans titre')}</option>`).join('')}</select>
+                <input data-relnote="${i}" value="${esc(r.note)}" placeholder="note (contexte, source…)" aria-label="Note">
+                ${o ? `<button class="icon" data-fiche="${esc(r.to)}" title="Ouvrir la fiche">↗</button>` : '<span></span>'}
+                <button class="icon" data-reldel="${i}" aria-label="Retirer">×</button>
+              </div>`;
+        }).join('') || '<p class="muted">Aucun proche.</p>'}
+        ${ro ? '' : '<button class="link" data-fe="addrel">+ ajouter un proche</button>'}`, ' fe-wide fe-rels')}
       ${card('Comptes en ligne', `
         ${fcur.accounts.map((a, i) => `<div class="fe-row fe-acc">${ro ? `<span class="fe-plat">${esc(a.p)}</span><a href="${esc(safeUrl(a.u))}" target="_blank" rel="noopener noreferrer">${esc(a.u)}</a>` : `<input data-accp="${i}" value="${esc(a.p)}" placeholder="plateforme" list="plat-list" aria-label="Plateforme"><input data-accu="${i}" value="${esc(a.u)}" placeholder="pseudo ou lien" aria-label="Compte"><button class="icon" data-accdel="${i}" aria-label="Retirer">×</button>`}</div>`).join('') || '<p class="muted">Aucun compte.</p>'}
         ${ro ? '' : '<button class="link" data-fe="addacc">+ ajouter un compte</button>'}`)}
@@ -1391,6 +1406,7 @@ function drawFicheEditor() {
         ${backlinks()}`)}
     </div>
     <datalist id="plat-list">${['Instagram', 'X / Twitter', 'Facebook', 'TikTok', 'LinkedIn', 'Snapchat', 'Discord', 'Telegram', 'Reddit', 'YouTube', 'GitHub', 'Twitch', 'Steam', 'WhatsApp', 'Signal'].map((p) => `<option value="${p}">`).join('')}</datalist>
+    <datalist id="kin-list">${['mère', 'père', 'frère', 'sœur', 'fils', 'fille', 'conjoint(e)', 'compagnon / compagne', 'ex', 'grand-parent', 'oncle / tante', 'cousin(e)', 'ami(e)', 'meilleur(e) ami(e)', 'colocataire', 'collègue', 'supérieur', 'associé(e)', 'voisin(e)', 'connaissance'].map((p) => `<option value="${p}">`).join('')}</datalist>
     <datalist id="rel-list">${['alias de', 'collègue', 'employé de', 'dirigeant de', 'membre de', 'ami', 'famille', 'propriétaire de', 'utilise', 'contacté par'].map((p) => `<option value="${p}">`).join('')}</datalist>
     <p class="fe-foot muted">${meta ? `créée le ${new Date(fcur.created).toLocaleDateString('fr-FR')} · modifiée le ${new Date(fcur.updated).toLocaleString('fr-FR')}` : 'nouvelle fiche, pas encore enregistrée'} · Ctrl+S pour enregistrer</p>`;
 }
@@ -1412,6 +1428,9 @@ $('#fiche-edit').addEventListener('input', (e) => {
   else if (t.dataset.src != null) fcur.sources[+t.dataset.src] = t.value.trim();
   else if (t.dataset.accp != null) fcur.accounts[+t.dataset.accp].p = t.value;
   else if (t.dataset.accu != null) fcur.accounts[+t.dataset.accu].u = t.value.trim();
+  else if (t.dataset.relrole != null) fcur.relatives[+t.dataset.relrole].role = t.value;
+  else if (t.dataset.relname != null) fcur.relatives[+t.dataset.relname].name = t.value;
+  else if (t.dataset.relnote != null) fcur.relatives[+t.dataset.relnote].note = t.value;
   else if (t.dataset.evd != null) fcur.events[+t.dataset.evd].d = t.value;
   else if (t.dataset.evt != null) fcur.events[+t.dataset.evt].t = t.value;
   else return;
@@ -1419,6 +1438,13 @@ $('#fiche-edit').addEventListener('input', (e) => {
   markDirty();
 });
 $('#fiche-edit').addEventListener('change', async (e) => {
+  const sel = e.target.closest('[data-relto]');
+  if (sel) {
+    const r = fcur.relatives[+sel.dataset.relto]; r.to = sel.value;
+    const o = fiches.find((x) => x.uid === sel.value);
+    if (o && !r.name.trim()) r.name = o.data.title || '';
+    markDirty(); return drawFicheEditor();
+  }
   const inp = e.target.closest('[data-photo]'); if (!inp || !inp.files[0]) return;
   try { fcur.photo = await photoDataUrl(inp.files[0]); markDirty(); drawFicheEditor(); } catch (err) { toast(err.message); }
 });
@@ -1439,6 +1465,7 @@ $('#fiche-edit').addEventListener('click', async (e) => {
   if (b.dataset.status) { fcur.status = b.dataset.status; markDirty(); return drawFicheEditor(); }
   if (b.dataset.fconf != null) { const f = fcur.fields[+b.dataset.fconf]; f.c = f.c === 'ok' ? 'doute' : f.c === 'doute' ? '' : 'ok'; markDirty(); return drawFicheEditor(); }
   if (b.dataset.addk) { fcur.fields.push({ k: b.dataset.addk, v: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-fv="${fcur.fields.length - 1}"]`)?.focus(); return; }
+  if (b.dataset.reldel != null) { fcur.relatives.splice(+b.dataset.reldel, 1); markDirty(); return drawFicheEditor(); }
   if (b.dataset.accdel != null) { fcur.accounts.splice(+b.dataset.accdel, 1); markDirty(); return drawFicheEditor(); }
   if (b.dataset.evdel != null) { fcur.events.splice(+b.dataset.evdel, 1); markDirty(); return drawFicheEditor(); }
   if (b.dataset.filedel != null) { fcur.files.splice(+b.dataset.filedel, 1); markDirty(); return drawFicheEditor(); }
@@ -1458,6 +1485,7 @@ $('#fiche-edit').addEventListener('click', async (e) => {
     case 'new': return openFiche(null, newFiche());
     case 'addfield': fcur.fields.push({ k: '', v: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-fk="${fcur.fields.length - 1}"]`)?.focus(); return;
     case 'addsrc': fcur.sources.push(''); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-src="${fcur.sources.length - 1}"]`)?.focus(); return;
+    case 'addrel': fcur.relatives.push({ role: '', name: '', to: '', note: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-relrole="${fcur.relatives.length - 1}"]`)?.focus(); return;
     case 'addacc': fcur.accounts.push({ p: '', u: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-accp="${fcur.accounts.length - 1}"]`)?.focus(); return;
     case 'addev': fcur.events.push({ d: new Date().toISOString().slice(0, 10), t: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-evt="${fcur.events.length - 1}"]`)?.focus(); return;
     case 'addfile': { const id = Number($('#fiche-edit [data-filenew]').value); if (!fcur.files.includes(id)) { fcur.files.push(id); markDirty(); } return drawFicheEditor(); }
@@ -1516,6 +1544,7 @@ async function saveFiche() {
     fcur.sources = fcur.sources.filter(Boolean);
     fcur.accounts = fcur.accounts.filter((a) => a.p.trim() || a.u.trim());
     fcur.events = fcur.events.filter((ev) => ev.t.trim());
+    fcur.relatives = fcur.relatives.filter((r) => r.name.trim() || r.to);
     fcur.updated = Date.now();
     const data = structuredClone(fcur);
     const file = new File([JSON.stringify(data)], `${data.title.trim().slice(0, 80)}.fiche`, { type: FICHE_MIME });
@@ -1565,6 +1594,7 @@ function exportFiche() {
   const md = [`# ${d.title || 'Sans titre'}`, d.subtitle ? `_${d.subtitle}_` : '', `Type : ${ty.label}`, '',
     `Statut : ${(FSTATUS.find(([k]) => k === d.status) || [, 'En cours'])[1]}`, '',
     '## Informations', ...d.fields.filter((f) => f.v).map((f) => `- **${f.k}** : ${f.v}${f.c === 'ok' ? ' ✓' : f.c === 'doute' ? ' (à vérifier)' : ''}`), '',
+    d.relatives?.length ? `## Proches & relations\n${d.relatives.map((r) => `- ${r.role || 'proche'} : ${r.name || fiches.find((x) => x.uid === r.to)?.data.title || '?'}${r.note ? ` (${r.note})` : ''}`).join('\n')}\n` : '',
     d.accounts?.length ? `## Comptes en ligne\n${d.accounts.map((a) => `- ${a.p} : ${a.u}`).join('\n')}\n` : '',
     d.events?.length ? `## Chronologie\n${[...d.events].sort((a, b) => String(a.d).localeCompare(String(b.d))).map((e) => `- ${e.d || '?'} : ${e.t}`).join('\n')}\n` : '',
     d.notes ? `## Notes\n\n${d.notes}\n` : '', d.tags?.length ? `Tags : ${d.tags.map((t) => `#${t}`).join(' ')}\n` : '',
@@ -1893,6 +1923,9 @@ function drawMap() {
   const idx = new Map(map.nodes.map((n, i) => [n.uid, i]));
   map.edges = [];
   for (const n of map.nodes) for (const l of n.f.data.links || []) if (idx.has(l.to)) map.edges.push({ a: idx.get(n.uid), b: idx.get(l.to), rel: l.rel || '' });
+  for (const n of map.nodes) for (const r of n.f.data.relatives || []) {
+    if (r.to && idx.has(r.to) && !map.edges.some((e) => e.a === idx.get(n.uid) && e.b === idx.get(r.to))) map.edges.push({ a: idx.get(n.uid), b: idx.get(r.to), rel: r.role || 'proche' });
+  }
   $('#map-legend').innerHTML = Object.entries(FTYPES).filter(([k]) => keep.some((f) => f.data.type === k)).map(([, ty]) => `<span><i style="background:${ty.color}"></i>${ty.label}</span>`).join('');
   svg.innerHTML = keep.length ? `<g class="map-root"><g class="map-edges"></g><g class="map-nodes"></g></g>` : '<text x="50%" y="50%" text-anchor="middle" fill="#a98b90" font-size="14">Aucune fiche à afficher. Crée des fiches et lie-les entre elles.</text>';
   if (!keep.length) return;
