@@ -30,5 +30,23 @@ export const APPS = [
     desc: 'Outil de chiffrement de l\'équipe.',
     tags: ['chiffrement'],
     embed: true,
+  },*
+  {
+    id: 'leakfun',
+    name: 'Leak.fun',
+    url: 'https://leakfun.com',
+    glyph: '⚡',
+    desc: 'searcher',
+    tags: ['searcher', 'data'],
+    embed: true,
+  },
+  {
+    id: 'brixhub',
+    name: 'BrihHub',
+    url: 'https://brixhub.to',
+    glyph: '💯',
+    desc: 'searcher',
+    tags: ['searcher', 'data'],
+    embed: true,
   },
 ];
