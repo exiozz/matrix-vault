@@ -43,6 +43,9 @@ try {
 } catch { throw 'Token du bot Discord invalide' }
 $owners = Ask 'Ton ID Discord (plusieurs : séparés par des virgules)'
 $seed = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+# VAULT_KEY : créée une seule fois. Si le Worker en a déjà une, on n'y touche surtout pas (fichiers illisibles sinon).
+$hasVaultKey = (npx wrangler secret list 2>$null | Out-String) -match 'VAULT_KEY'
+$vaultKey = -join ((1..32) | ForEach-Object { '{0:x2}' -f [System.Security.Cryptography.RandomNumberGenerator]::GetInt32(256) })
 
 Step 'Déploiement du Worker'
 $out = npx wrangler deploy 2>&1 | Out-String
@@ -56,6 +59,12 @@ foreach ($pair in @(@('GH_TOKEN', $gh), @('SEED', $seed))) {
   if ($LASTEXITCODE -ne 0) { throw "Échec du secret $($pair[0])" }
   Write-Host "  $($pair[0]) enregistré"
 }
+if (-not $hasVaultKey) {
+  $vaultKey | npx wrangler secret put VAULT_KEY | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Échec du secret VAULT_KEY' }
+  Set-Content -Encoding ascii ..\VAULT_KEY-a-garder.txt "VAULT_KEY=$vaultKey"
+  Write-Host '  VAULT_KEY créée : copie dans VAULT_KEY-a-garder.txt. Range-la en lieu sûr hors du PC, puis supprime le fichier.' -ForegroundColor Yellow
+} else { Write-Host '  VAULT_KEY déjà présente : conservée' }
 
 Step 'Site'
 Set-Content -Encoding utf8 ..\docs\config.js "// URL du Cloudflare Worker (affichée par ``npx wrangler deploy``)`nwindow.VAULT_API = '$url';"

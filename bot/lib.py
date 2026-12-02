@@ -45,3 +45,17 @@ def format_size(n: float) -> str:
         n /= 1024
         i += 1
     return f"{n:.1f} {units[i]}" if i and n < 10 else f"{n:.0f} {units[i]}"
+
+
+# Niveaux et durées : mêmes clés que worker/src/accounts.js (les limites réelles sont appliquées par le Worker).
+TIERS = {
+    "basique": {"label": "Basique", "desc": "2 Go de fichiers · 20 recherches OSINT/jour · 4 outils OSINT · chat"},
+    "pro": {"label": "Pro", "desc": "20 Go de fichiers · 200 recherches OSINT/jour · tous les outils OSINT · chat"},
+    "ultime": {"label": "Ultime", "desc": "100 Go de fichiers · recherches OSINT illimitées · tous les outils · chat"},
+}
+DURATIONS = {
+    "1j": {"label": "1 jour"},
+    "7j": {"label": "1 semaine"},
+    "30j": {"label": "1 mois"},
+    "vie": {"label": "à vie"},
+}

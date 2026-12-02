@@ -20,47 +20,35 @@
       <div class="logo"><span class="logo-eye" aria-hidden="true"><i></i></span>AXHUB<b>_</b></div>
       <div class="nav-right">
         <span class="pill"><i class="dot"></i>chiffré de bout en bout</span>
-        <span class="pill ghost">rotation <b id="rotate">--:--</b></span>
+        <span class="pill ghost" hidden>rotation <b id="rotate">--:--</b></span>
       </div>
     </header>
     <div class="ticker" aria-hidden="true"><div class="ticker-track">
-      <span>AES-256-GCM</span><span>PBKDF2 · 600 000 itérations</span><span>zéro connaissance : GitHub ne voit que des octets aléatoires</span><span>code Discord de 30 symboles, toutes les 30 min</span><span>noms, tags et tailles chiffrés</span><span>ta phrase secrète ne quitte jamais ce navigateur</span>
-      <span>AES-256-GCM</span><span>PBKDF2 · 600 000 itérations</span><span>zéro connaissance : GitHub ne voit que des octets aléatoires</span><span>code Discord de 30 symboles, toutes les 30 min</span><span>noms, tags et tailles chiffrés</span><span>ta phrase secrète ne quitte jamais ce navigateur</span>
+      <span>AES-256-GCM</span><span>GitHub ne voit que des octets aléatoires</span><span>pass de 30 symboles</span><span>noms, tags et tailles chiffrés</span><span>outils OSINT intégrés</span><span>chat pair à pair, rien n'est stocké</span>
+      <span>AES-256-GCM</span><span>GitHub ne voit que des octets aléatoires</span><span>pass de 30 symboles</span><span>noms, tags et tailles chiffrés</span><span>outils OSINT intégrés</span><span>chat pair à pair, rien n'est stocké</span>
     </div></div>
 
     <div class="hero">
       <section class="hero-left">
-        <p class="eyebrow">// coffre privé · accès restreint</p>
+        <p class="eyebrow">// accès sur pass · OSINT · stockage chiffré</p>
         <h1>Ce qui entre ici,<br><em>personne</em><br>ne le voit.</h1>
-        <p class="lead">Tes fichiers sont chiffrés dans ton navigateur avant de partir. Le serveur, GitHub et le bot ne stockent que du bruit.</p>
+        <p class="lead">Ton espace de fichiers chiffrés, des outils OSINT et un chat en direct. Accès avec un pass : <b>/acheter</b> sur notre bot Discord.</p>
 
         <!-- 1. code Discord -->
         <main id="login" class="screen" hidden>
           <form id="login-form" class="gate" autocomplete="off">
-            <label for="pw" class="prompt"><span>01</span> code d'accès <i id="pw-count" class="count">0/30</i></label>
+            <label for="pw" class="prompt"><span>›</span> ton pass <i id="pw-count" class="count">0/30</i></label>
             <div class="field">
-              <input id="pw" name="pw" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="one-time-code" enterkeyhint="go" placeholder="colle le MP du bot ici" maxlength="400" aria-describedby="login-msg" autofocus>
+              <input id="pw" name="pw" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="one-time-code" enterkeyhint="go" placeholder="colle ton pass ici" maxlength="400" aria-describedby="login-msg" autofocus>
               <button type="button" id="pw-eye" class="link">masquer</button>
             </div>
             <label class="remember"><input type="checkbox" id="remember"> rester connecté sur cet appareil <span class="muted">(24 h max)</span></label>
             <button type="submit" class="btn primary">Se connecter <span aria-hidden="true">→</span></button>
             <p id="login-msg" class="msg" role="status"></p>
-            <p class="hint">Le code : MP du bot ou <b>/code</b>. Colle le message entier, le code est extrait tout seul (majuscules, minuscules et symboles comptent).</p>
+            <p class="hint">Pas encore de pass ? <b>/acheter</b> sur le bot Discord. Le même pass sert ici et sur le bot (<b>/connexion</b>). Majuscules, minuscules et symboles comptent ; tu peux coller le message du bot en entier.</p>
           </form>
         </main>
 
-        <!-- 2. phrase secrète -->
-        <main id="unlock" class="screen" hidden>
-          <form id="unlock-form" class="gate" autocomplete="off" data-state="loading">
-            <label for="up-1" class="prompt"><span>02</span> <b id="unlock-title">coffre verrouillé</b></label>
-            <p id="unlock-desc" class="hint"></p>
-            <input id="up-1" type="password" placeholder="phrase secrète" aria-label="Phrase secrète" spellcheck="false">
-            <input id="up-2" type="password" placeholder="la même, encore une fois" aria-label="Confirmer la phrase secrète" autocomplete="new-password" spellcheck="false" hidden>
-            <button type="submit" id="unlock-btn" class="btn primary">[ déverrouiller ]</button>
-            <p id="unlock-msg" class="msg" role="status"></p>
-            <button type="button" id="unlock-logout" class="link">déconnexion</button>
-          </form>
-        </main>
       </section>
 
       <section class="hero-right" aria-hidden="true">
@@ -107,7 +95,7 @@
       </nav>
       <div class="stats"><span id="stat-count">0</span> fichiers · <span id="stat-size">0 o</span>
         <span id="live" class="live" title="La liste se met à jour toute seule (actions du bot comprises)">direct</span></div>
-      <div class="session">session <b id="session-left">--:--</b> <button id="lock" class="link" title="Oublie la clé : la phrase secrète sera redemandée">verrouiller</button> <button id="logout" class="link">déconnexion</button></div>
+      <div class="session"><span id="acct" class="acct"></span><span id="quota" class="quota" hidden title="Espace utilisé"><i><b id="quota-bar"></b></i><span id="quota-txt"></span></span><span class="sess-left">session <b id="session-left">--:--</b></span> <button id="logout" class="link">déconnexion</button></div>
     </header>
 
     <!-- FICHIERS -->
@@ -122,11 +110,12 @@
           <label for="upload-tags">tags des prochains envois</label>
           <input id="upload-tags" placeholder="ex : perso, 2026" spellcheck="false">
         </div>
-        <span class="muted">🔒 nom, tags et contenu chiffrés avant l'envoi</span>
+        <span class="muted">🔒 nom, tags et contenu chiffrés avant l'envoi · privé tant que tu ne publies pas (🌐)</span>
       </div>
       <div id="legacy" class="legacy" hidden>
-        <span>⚠ <b id="legacy-n"></b> encore en clair sur GitHub (envoyés avant le chiffrement).</span>
-        <button id="legacy-go" class="btn small primary">tout chiffrer</button>
+        <span>⚠ <b id="legacy-n"></b> à convertir au nouveau chiffrement (anciens fichiers en clair ou à phrase secrète).</span>
+        <input id="legacy-pass" type="password" placeholder="ancienne phrase secrète" aria-label="Ancienne phrase secrète" hidden>
+        <button id="legacy-go" class="btn small primary">tout convertir</button>
       </div>
 
       <section id="queue" class="queue" aria-live="polite"></section>
@@ -141,6 +130,7 @@
         </div>
 
         <div class="filters">
+          <div class="fgroup"><span class="flabel">voir</span><div id="f-scope" class="chips" role="group" aria-label="Quels fichiers"></div></div>
           <div class="fgroup"><span class="flabel">type</span><div id="f-type" class="chips" role="group" aria-label="Filtrer par type"></div></div>
           <div class="fgroup"><span class="flabel">taille</span><div id="f-size" class="chips" role="group" aria-label="Filtrer par taille"></div></div>
           <div class="fgroup"><span class="flabel">ajouté</span><div id="f-date" class="chips" role="group" aria-label="Filtrer par date d'ajout"></div></div>
@@ -169,7 +159,7 @@
     <!-- OSINT -->
     <main id="tab-osint" role="tabpanel" aria-labelledby="tab-btn-osint" hidden>
       <p class="osint-note">// sources publiques uniquement. Respecte la vie privée des gens et le RGPD : pas de harcèlement, pas de doxxing.</p>
-      <h2 class="sec">&gt; outils intégrés</h2>
+      <h2 class="sec">&gt; outils intégrés <span id="osint-usage" class="osint-usage"></span></h2>
       <div id="tools" class="tools"></div>
       <div class="dir-head">
         <h2 class="sec">&gt; annuaire <span id="dir-count"></span></h2>

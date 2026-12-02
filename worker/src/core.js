@@ -1,5 +1,6 @@
 // Cœur du vault : codes tournants, sessions, liens signés, stockage GitHub Releases.
 import { cleanTags } from '../../docs/search.js';
+import { TIERS, accounts } from './accounts.js';
 
 const WINDOW = 30 * 60;                    // durée de vie d'un code (s) — doit matcher le bot et docs/app.js
 const GRACE = 120;                         // l'ancien code reste valide 2 min après la rotation
@@ -76,39 +77,65 @@ async function verify(env, scope, token) {
   return safeEqual(sig, b64url(await hmac(env.SEED, `${scope}:${exp}`)));
 }
 
-// Session : `${exp}.${born}.${sig}`. born = moment de la saisie du code ; le jeton peut être
-// renouvelé (POST /api/session) jusqu'à born + SESSION_MAX, sans redemander de code.
-// Les anciens jetons `${exp}.${sig}` restent acceptés jusqu'à leur expiration.
-export async function makeSession(env, born = nowSec()) {
-  const exp = Math.min(nowSec() + SESSION_TTL, born + SESSION_MAX);
-  const sig = b64url(await hmac(env.SEED, `s2:${born}:${exp}`));
-  return { token: `${exp}.${born}.${sig}`, exp, max: born + SESSION_MAX };
+// ---------- sessions ----------
+// Jeton : `${exp}.${born}.${uid}.${sig}`. uid = « owner » (code tournant du bot) ou l'id du pass acheté.
+// born = moment de la connexion ; renouvelable (POST /api/session) jusqu'à born + 24 h (ou la fin du pass).
+// Les anciens jetons (sans uid) viennent du code tournant : ce sont des owners.
+export async function makeSession(env, uid, born = nowSec(), until = null) {
+  const max = Math.min(born + SESSION_MAX, until ?? Infinity);
+  const exp = Math.min(nowSec() + SESSION_TTL, max);
+  const sig = b64url(await hmac(env.SEED, `s3:${uid}:${born}:${exp}`));
+  return { token: `${exp}.${born}.${uid}.${sig}`, exp, max };
 }
 
 async function readSession(env, token) {
   const p = String(token || '').split('.');
-  if (p.length === 2) return (await verify(env, 's', token)) ? { born: Number(p[0]) - SESSION_TTL } : null;
-  if (p.length !== 3) return null;
-  const [exp, born, sig] = p;
-  if (!/^\d+$/.test(exp) || !/^\d+$/.test(born) || Number(exp) < nowSec()) return null;
-  if (!safeEqual(sig, b64url(await hmac(env.SEED, `s2:${born}:${exp}`)))) return null;
-  return { born: Number(born) };
+  if (p.length === 2) return (await verify(env, 's', token)) ? { born: Number(p[0]) - SESSION_TTL, uid: 'owner' } : null;
+  if (p.length === 3) {
+    const [exp, born, sig] = p;
+    if (!/^\d+$/.test(exp) || !/^\d+$/.test(born) || Number(exp) < nowSec()) return null;
+    return safeEqual(sig, b64url(await hmac(env.SEED, `s2:${born}:${exp}`))) ? { born: Number(born), uid: 'owner' } : null;
+  }
+  if (p.length !== 4) return null;
+  const [exp, born, uid, sig] = p;
+  if (!/^\d+$/.test(exp) || !/^\d+$/.test(born) || !/^(owner|[0-9a-f]{8})$/.test(uid) || Number(exp) < nowSec()) return null;
+  return safeEqual(sig, b64url(await hmac(env.SEED, `s3:${uid}:${born}:${exp}`))) ? { born: Number(born), uid } : null;
 }
 
-export const checkSession = async (env, token) => !!(await readSession(env, token));
+/**
+ * Qui fait la requête : { uid, owner, pass }. null si la session est invalide, ou si le pass a été
+ * supprimé ou a expiré entre-temps (la session meurt avec le pass).
+ */
+export async function whoIs(env, token) {
+  const s = await readSession(env, token);
+  if (!s) return null;
+  if (s.uid === 'owner') return { uid: 'owner', owner: true, born: s.born, pass: null };
+  const pass = await accounts(env).getPass(s.uid);
+  return pass?.active ? { uid: s.uid, owner: false, born: s.born, pass } : null;
+}
+
+/** Connexion : code tournant (owners) ou pass acheté. */
+export async function login(env, input) {
+  if (await checkCode(env, input)) return makeSession(env, 'owner');
+  const pass = await accounts(env).findByKey(String(input || '').replace(/[\s`]/g, ''));
+  if (!pass) return null;
+  return makeSession(env, pass.id, nowSec(), pass.expires);
+}
 
 export async function refreshSession(env, token) {
-  const s = await readSession(env, token);
-  if (!s) throw new HttpError(401, 'Session expirée');
-  if (s.born + SESSION_MAX <= nowSec() + 60) throw new HttpError(401, 'Session arrivée à son terme (24 h) — entre un nouveau code');
-  return makeSession(env, s.born);
+  const w = await whoIs(env, token);
+  if (!w) throw new HttpError(401, 'Session expirée');
+  const until = w.pass?.expires ?? null;
+  if (Math.min(w.born + SESSION_MAX, until ?? Infinity) <= nowSec() + 60) throw new HttpError(401, 'Session arrivée à son terme — reconnecte-toi');
+  return makeSession(env, w.uid, w.born, until);
 }
+
 /** Jeton admin : seul le bot (qui a la SEED) peut le fabriquer. Exigé pour supprimer un fichier. */
 export const checkAdmin = (env, token) => verify(env, 'admin', token);
 
 /** Lien de téléchargement d'un seul fichier, valable LINK_TTL, sans session. */
 export async function fileLink(env, origin, id) {
-  if (parseMeta(await gh(env, `/releases/${id}`)).v === 2) {
+  if (parseMeta(await gh(env, `/releases/${id}`)).v) {
     throw new HttpError(409, 'Fichier chiffré : un lien ne donnerait que des octets illisibles. Télécharge-le depuis le site.');
   }
   const { token, exp } = await sign(env, `dl:${id}`, LINK_TTL);
@@ -148,21 +175,23 @@ async function gh(env, path, init = {}) {
   return res.status === 204 ? null : res.json();
 }
 
-// Deux sortes de releases :
-//  - chiffrées (v2, tout ce qui est envoyé désormais) : body = { v:2, size, parts, k, n, m }. GitHub ne voit
-//    qu'un identifiant aléatoire et des octets aléatoires ; nom, type, tags et taille réelle sont dans m (chiffré).
-//  - anciennes, en clair : body = { name, size, type, parts, tags }. À migrer depuis le site.
-// La release « vault-config » contient le sel et le témoin de la phrase secrète (rien de secret).
+// Releases :
+//  - v3 (tout ce qui est envoyé désormais) : body = { v:3, size, parts, n, m, o, pub }.
+//      Contenu et métadonnées (nom, type, tags, taille réelle) chiffrés dans le navigateur avec la clé du fichier,
+//      clé = HMAC(VAULT_KEY, n) : seul le Worker peut la calculer, il ne la donne qu'aux personnes autorisées.
+//      o = id du pass propriétaire (« owner » pour toi), pub = publié (visible par tous les connectés).
+//  - v2 : chiffré avec l'ancienne phrase secrète (à convertir depuis le site, owners).
+//  - anciennes en clair : body = { name, size, type, parts, tags } (à convertir, owners).
 const CONFIG_TAG = 'vault-config';
 const B64 = (max, min = 8) => new RegExp(`^[A-Za-z0-9_-]{${min},${max}}$`);
-const K_RE = B64(120, 40), N_RE = B64(11, 11), M_RE = B64(16384, 16);
+const M_RE = B64(16384, 16);
 
 function parseMeta(release) {
   if (release.tag_name === CONFIG_TAG) throw new HttpError(404, 'Pas un fichier');
   try {
     const m = JSON.parse(release.body || '{}');
     if (typeof m.size === 'number' && typeof m.parts === 'number') {
-      if (m.v === 2) return m;
+      if (m.v === 3 || m.v === 2) return m;
       if (typeof m.name === 'string') return { tags: [], ...m };
     }
   } catch {}
@@ -172,72 +201,98 @@ function parseMeta(release) {
 const partName = (i) => `part-${String(i).padStart(3, '0')}`;
 const partSize = (meta, i) => (i < meta.parts - 1 ? CHUNK : meta.size - CHUNK * (meta.parts - 1));
 const created = (r) => r.published_at || r.created_at;
-// Le bot (qui n'a pas la phrase secrète) voit un fichier chiffré comme « chiffré-<id>.bin ».
-const toFile = (r, m) => (m.v === 2
-  ? { id: r.id, name: `chiffré-${r.id}.bin`, size: m.size, type: 'application/octet-stream', tags: [], created: created(r), enc: { k: m.k, n: m.n, m: m.m } }
-  : { id: r.id, name: m.name, size: m.size, type: m.type, tags: m.tags, created: created(r), legacy: true });
 
-export async function listFiles(env) {
+async function vaultKey(env) {
+  if (!env.VAULT_KEY) throw new HttpError(500, 'Secret VAULT_KEY manquant sur le Worker');
+  return env.VAULT_KEY;
+}
+/** Clé d'un fichier (32 octets, base64url) : dérivée de VAULT_KEY, jamais stockée. */
+export const fileKey = async (env, n) => b64url(await hmac(await vaultKey(env), `fk:${n}`));
+/** Clé du salon de chat commun aux connectés. */
+export const chatKey = async (env) => b64url(await hmac(await vaultKey(env), 'chat'));
+
+const canRead = (who, m) => who.owner || (m.v === 3 && (m.o === who.uid || m.pub));
+const canWrite = (who, m) => who.owner || (m.v === 3 && m.o === who.uid);
+
+async function allReleases(env) {
   const out = [];
   for (let page = 1; page <= 40; page++) {
     const rels = await gh(env, `/releases?per_page=100&page=${page}`);
     for (const r of rels) {
       if (r.draft) continue;
-      try { out.push(toFile(r, parseMeta(r))); } catch {}
+      try { out.push([r, parseMeta(r)]); } catch {}
     }
     if (rels.length < 100) break;
   }
   return out;
 }
 
-// ---------- configuration du coffre ----------
+/** Liste visible par `who` : ses fichiers + les publiés (owners : tout). */
+export async function listFiles(env, who) {
+  const out = [];
+  for (const [r, m] of await allReleases(env)) {
+    if (!canRead(who, m)) continue;
+    const base = { id: r.id, size: m.size, created: created(r) };
+    if (m.v === 3) out.push({ ...base, enc: 3, name: `chiffré-${r.id}.bin`, tags: [], n: m.n, m: m.m, fk: await fileKey(env, m.n), pub: !!m.pub, mine: m.o === who.uid, ...(who.owner ? { o: m.o } : {}) });
+    else if (m.v === 2) out.push({ ...base, enc: 2, name: `chiffré-${r.id}.bin`, tags: [], k: m.k, n: m.n, m: m.m, mine: true });
+    else out.push({ ...base, name: m.name, type: m.type, tags: m.tags, legacy: true, mine: true });
+  }
+  return out;
+}
+
+/** Espace utilisé par un compte (octets stockés). */
+export async function usedBy(env, uid) {
+  let n = 0;
+  for (const [, m] of await allReleases(env)) if (m.v === 3 && m.o === uid) n += m.size;
+  return n;
+}
+
+// ---------- configuration de l'ancien coffre (phrase secrète), lue seulement pour la conversion ----------
 
 async function configRelease(env) {
   try { return await gh(env, `/releases/tags/${CONFIG_TAG}`); } catch (e) { if (e.status === 404) return null; throw e; }
 }
-
 export async function getVault(env) {
   const r = await configRelease(env);
   if (!r) return { cfg: null };
   try { return { cfg: JSON.parse(r.body) }; } catch { throw new HttpError(500, 'Configuration du coffre illisible'); }
 }
 
-/** Créée une seule fois : impossible de la remplacer depuis le site (on perdrait l'accès aux fichiers). */
-export async function createVault(env, body) {
-  const iter = Number(body?.iter);
-  if (body?.v !== 2 || !Number.isInteger(iter) || iter < 100_000 || iter > 10_000_000 || !B64(32, 16).test(body.salt || '') || !B64(200, 40).test(body.check || '')) {
-    throw new HttpError(400, 'Configuration invalide');
-  }
-  if (await configRelease(env)) throw new HttpError(409, 'Le coffre a déjà une phrase secrète');
-  const cfg = { v: 2, iter, salt: body.salt, check: body.check };
-  await gh(env, '/releases', { method: 'POST', body: JSON.stringify({ tag_name: CONFIG_TAG, name: CONFIG_TAG, body: JSON.stringify(cfg) }) });
-  return { cfg };
-}
-
 // ---------- fichiers ----------
 
 const randomTag = () => 'f' + [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
-export async function createFile(env, body) {
-  // Plus aucun envoi en clair : le navigateur chiffre tout avant.
-  if (body?.v !== 2) throw new HttpError(400, 'Envoi refusé : les fichiers doivent être chiffrés par le site (recharge la page)');
+export async function createFile(env, body, who) {
+  if (body?.v !== 3) throw new HttpError(400, 'Envoi refusé : recharge la page (nouvelle version du site)');
   const size = Number(body.size);
   if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'Taille invalide');
   if (size > MAX_SIZE) throw new HttpError(413, `Fichier trop gros (max ${Math.floor((MAX_SIZE / 1024 ** 3) * 10) / 10} Go)`);
-  if (!K_RE.test(body.k || '') || !N_RE.test(body.n || '') || !M_RE.test(body.m || '')) throw new HttpError(400, 'Données de chiffrement invalides');
+  if (!who.owner) {
+    const quota = TIERS[who.pass.tier]?.quota ?? 0;
+    const used = await usedBy(env, who.uid);
+    if (used + size > quota) throw new HttpError(413, `Espace plein : ${fmt(used)} utilisés sur ${fmt(quota)} (niveau ${TIERS[who.pass.tier]?.label}). Supprime des fichiers ou passe au niveau supérieur.`);
+  }
+  const n = b64url(crypto.getRandomValues(new Uint8Array(16)));
   const parts = Math.ceil(size / CHUNK);
   const tag = randomTag();
   const rel = await gh(env, '/releases', {
     method: 'POST',
-    body: JSON.stringify({ tag_name: tag, name: tag, body: JSON.stringify({ v: 2, size, parts, k: body.k, n: body.n, m: body.m }), draft: true }),
+    body: JSON.stringify({ tag_name: tag, name: tag, body: JSON.stringify({ v: 3, size, parts, n, o: who.uid, pub: false }), draft: true }),
   });
-  return { id: rel.id, parts, chunkSize: CHUNK };
+  return { id: rel.id, parts, chunkSize: CHUNK, n, fk: await fileKey(env, n) };
+}
+const fmt = (n) => { const u = ['o', 'Ko', 'Mo', 'Go', 'To']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return `${n.toFixed(i && n < 10 ? 1 : 0)} ${u[i]}`; };
+
+async function ownRelease(env, id, who) {
+  const rel = await gh(env, `/releases/${id}`);
+  const meta = parseMeta(rel);
+  if (!canWrite(who, meta)) throw new HttpError(403, 'Ce fichier n\'est pas à toi');
+  return [rel, meta];
 }
 
-export async function uploadPart(env, id, i, request) {
-  const rel = await gh(env, `/releases/${id}`);
+export async function uploadPart(env, id, i, request, who) {
+  const [rel, meta] = await ownRelease(env, id, who);
   if (!rel.draft) throw new HttpError(409, 'Fichier déjà finalisé');
-  const meta = parseMeta(rel);
   if (!Number.isInteger(i) || i < 0 || i >= meta.parts) throw new HttpError(400, 'Index de morceau invalide');
   const expected = partSize(meta, i);
   if (Number(request.headers.get('content-length')) !== expected) throw new HttpError(400, `Taille de morceau attendue : ${expected}`);
@@ -258,48 +313,42 @@ export async function uploadPart(env, id, i, request) {
   return { ok: true };
 }
 
-export async function completeFile(env, id) {
-  const rel = await gh(env, `/releases/${id}`);
-  const meta = parseMeta(rel);
+/** Finalise l'envoi ; m = métadonnées chiffrées par le navigateur. */
+export async function completeFile(env, id, body, who) {
+  const [rel, meta] = await ownRelease(env, id, who);
+  if (!M_RE.test(body?.m || '')) throw new HttpError(400, 'Métadonnées chiffrées manquantes');
   for (let i = 0; i < meta.parts; i++) {
     const a = rel.assets.find((x) => x.name === partName(i));
     if (!a || a.state !== 'uploaded' || a.size !== partSize(meta, i)) throw new HttpError(409, `Morceau ${i} manquant ou incomplet`);
   }
-  await gh(env, `/releases/${id}`, { method: 'PATCH', body: JSON.stringify({ draft: false }) });
+  meta.m = body.m;
+  await gh(env, `/releases/${id}`, { method: 'PATCH', body: JSON.stringify({ draft: false, body: JSON.stringify(meta) }) });
   return { ok: true };
 }
 
-/**
- * Fichier chiffré : le site remplace m (nom/tags rechiffrés dans le navigateur).
- * Ancien fichier en clair : renommer / changer les tags (bot).
- */
-export async function updateFile(env, id, body) {
-  const rel = await gh(env, `/releases/${id}`);
-  const meta = parseMeta(rel);
-  if (meta.v === 2) {
-    if (!M_RE.test(body?.m || '')) throw new HttpError(409, 'Fichier chiffré : renomme-le et tague-le depuis le site');
-    meta.m = body.m;
-    const out = await gh(env, `/releases/${id}`, { method: 'PATCH', body: JSON.stringify({ body: JSON.stringify(meta) }) });
-    return toFile(out, meta);
+/** v3 : m (nom/tags rechiffrés) et/ou pub (publier). Anciens fichiers en clair : nom/tags (bot). */
+export async function updateFile(env, id, body, who) {
+  const [rel, meta] = await ownRelease(env, id, who);
+  if (meta.v === 3) {
+    if (body?.m !== undefined) { if (!M_RE.test(body.m)) throw new HttpError(400, 'Métadonnées invalides'); meta.m = body.m; }
+    if (body?.pub !== undefined) meta.pub = !!body.pub;
+    await gh(env, `/releases/${id}`, { method: 'PATCH', body: JSON.stringify({ body: JSON.stringify(meta) }) });
+    return { ok: true, pub: meta.pub };
   }
+  if (meta.v === 2) throw new HttpError(409, 'Ancien fichier chiffré : convertis-le depuis le site');
   if (body?.name !== undefined) {
     const name = String(body.name).trim().slice(0, 255);
     if (!name) throw new HttpError(400, 'Nom vide');
     meta.name = name;
   }
   if (body?.tags !== undefined) meta.tags = cleanTags(body.tags);
-  const out = await gh(env, `/releases/${id}`, { method: 'PATCH', body: JSON.stringify({ name: meta.name, body: JSON.stringify(meta) }) });
-  return toFile(out, meta);
+  await gh(env, `/releases/${id}`, { method: 'PATCH', body: JSON.stringify({ name: meta.name, body: JSON.stringify(meta) }) });
+  return { ok: true };
 }
 
-/**
- * Le bot (admin) peut tout supprimer. Une session du site peut supprimer un envoi inachevé, ou un ancien
- * fichier en clair une fois sa copie chiffrée terminée (migration).
- */
-export async function deleteFile(env, id, { admin }) {
-  const rel = await gh(env, `/releases/${id}`);
-  const meta = parseMeta(rel); // ne supprime que des releases créées par le vault
-  if (!admin && !rel.draft && meta.v === 2) throw new HttpError(403, 'Suppression réservée au bot Discord (/remove)');
+/** Chacun supprime ses fichiers ; les owners (et le bot) peuvent tout supprimer. */
+export async function deleteFile(env, id, who) {
+  const [rel] = await ownRelease(env, id, who);
   await gh(env, `/releases/${id}`, { method: 'DELETE' });
   if (!rel.draft) await gh(env, `/git/refs/tags/${encodeURIComponent(rel.tag_name)}`, { method: 'DELETE' }).catch(() => {});
   return { ok: true };
@@ -341,10 +390,11 @@ async function fetchPart(env, asset, from, to, whole) {
  * Sert un fichier (ou une plage d'octets, pour la lecture/avance rapide des vidéos).
  * inline : affichage dans le navigateur (aperçu) si le type le permet, sinon téléchargement.
  */
-export async function downloadFile(env, ctx, id, { inline = false, rangeHeader = null } = {}) {
+export async function downloadFile(env, ctx, id, { inline = false, rangeHeader = null, who = null } = {}) {
   const rel = await gh(env, `/releases/${id}`);
   if (rel.draft) throw new HttpError(404, 'Fichier introuvable');
   const meta = parseMeta(rel);
+  if (who && !canRead(who, meta)) throw new HttpError(404, 'Fichier introuvable');
   const parts = [];
   for (let i = 0; i < meta.parts; i++) {
     const a = rel.assets.find((x) => x.name === partName(i));
@@ -381,7 +431,7 @@ export async function downloadFile(env, ctx, id, { inline = false, rangeHeader =
   })());
 
   // un fichier chiffré n'est que des octets aléatoires : c'est le navigateur qui le déchiffre
-  const enc = meta.v === 2;
+  const enc = !!meta.v;
   const type = inline && !enc ? inlineType(meta) : null;
   const headers = {
     'Content-Type': type || (enc ? 'application/octet-stream' : meta.type) || 'application/octet-stream',

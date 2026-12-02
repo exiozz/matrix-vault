@@ -7,13 +7,22 @@ compatibility_date = "2025-09-01"
 name = "ROOMS"
 class_name = "ChatRoom"
 
+# Comptes (pass achetés) : base SQLite intégrée
+[[durable_objects.bindings]]
+name = "ACCOUNTS"
+class_name = "Accounts"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ChatRoom"]
 
-# Bot Discord : nouveau code en MP toutes les 30 min (alignées sur la rotation)
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Accounts"]
+
+# Plus de tâche planifiée (le bot tourne chez l'hébergeur) : liste vide = supprime l'ancienne
 [triggers]
-crons = ["0,30 * * * *"]
+crons = []
 
 [vars]
 GH_REPO = "ontopuhq/vault-data"
@@ -21,10 +30,6 @@ ALLOWED_ORIGIN = "https://exiozz.github.io"
 SITE_URL = "https://exiozz.github.io/matrix-vault/"
 
 # Secrets (npx wrangler secret put <NOM>) :
-#   GH_TOKEN  token GitHub fine-grained, Contents: Read & write sur exiozz/vault-data uniquement
-#   SEED                longue chaîne aléatoire : génère les codes (30 symboles) et signe sessions/liens
-#   DISCORD_TOKEN       token du bot (Discord Developer Portal → Bot → Reset Token)
-#   DISCORD_PUBLIC_KEY  clé publique de l'application (General Information → Public Key)
-#   DISCORD_APP_ID      ID de l'application (General Information → Application ID)
-#   OWNER_IDS           ton ID Discord (plusieurs : séparés par des virgules)
-# Les fichiers sont chiffrés dans le navigateur avec la phrase secrète : le Worker ne la voit jamais.
+#   GH_TOKEN   token GitHub fine-grained, Contents: Read & write sur le dépôt GH_REPO uniquement
+#   SEED       longue chaîne aléatoire : code tournant des owners, sessions, jetons du bot — la même dans le bot
+#   VAULT_KEY  longue chaîne aléatoire : chiffre les fichiers. NE LA CHANGE JAMAIS (sinon fichiers illisibles)

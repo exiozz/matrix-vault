@@ -1,12 +1,12 @@
-// Matrix Vault — Cloudflare Worker : API du site (le bot Discord tourne à part, voir bot/).
+// AXHUB — Cloudflare Worker : API du site, comptes (pass achetés), relais du chat. Le bot Discord tourne à part (bot/).
 import {
-  HttpError, checkAdmin, checkCode, checkFileLink, checkSession, completeFile, createFile, createVault, deleteFile, getVault,
-  checkRoom, downloadFile, fileLink, listFiles, makeRoom, makeSession, refreshSession, updateFile, uploadPart,
+  HttpError, chatKey, checkAdmin, checkFileLink, checkRoom, completeFile, createFile, deleteFile, downloadFile,
+  fileLink, getVault, listFiles, login, makeRoom, refreshSession, updateFile, uploadPart, usedBy, whoIs,
 } from './core.js';
-
-import { handleInteraction, rotate } from './discord.js';
+import { DURATIONS, TIERS, accounts } from './accounts.js';
 
 export { ChatRoom } from './chat.js';
+export { Accounts } from './accounts.js';
 
 function cors(env) {
   return {
@@ -20,7 +20,7 @@ function cors(env) {
 }
 
 // Anti-bruteforce, au mieux : compté par instance du Worker (pas global), mais suffit à casser
-// une rafale depuis une même IP. 8 codes faux en 10 min → blocage jusqu'à la fin de la fenêtre.
+// une rafale depuis une même IP. 8 essais ratés en 10 min → blocage jusqu'à la fin de la fenêtre.
 const FAILS = new Map();
 const FAIL_WINDOW = 10 * 60 * 1000, FAIL_MAX = 8;
 function failState(ip) {
@@ -30,15 +30,25 @@ function failState(ip) {
 }
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+const body = (request) => request.json().catch(() => null);
+const bearer = (request) => (request.headers.get('authorization') || '').replace(/^Bearer /, '');
+
+/** Description du compte connecté (pour le site). */
+async function me(env, who) {
+  const base = { uid: who.uid, owner: who.owner, chatKey: await chatKey(env) };
+  if (who.owner) return { ...base, tier: 'owner', label: 'Owner', expires: null, quota: null, used: null, osint: { limit: null, used: 0 }, tools: null };
+  const t = TIERS[who.pass.tier];
+  return {
+    ...base, tier: who.pass.tier, label: t.label, expires: who.pass.expires, quota: t.quota, used: await usedBy(env, who.uid),
+    osint: { limit: t.osint, used: await accounts(env).used(who.uid, 'osint') }, tools: t.tools,
+  };
+}
 
 async function route(request, env, ctx) {
   const url = new URL(request.url);
   const p = url.pathname.replace(/\/+$/, '');
   const m = request.method;
   let r;
-
-  // Bot Discord (commandes slash) : Discord appelle cette adresse, signée en Ed25519.
-  if (m === 'POST' && p === '/api/discord') return handleInteraction(request, env, ctx);
 
   if (m === 'POST' && p === '/api/login') {
     const ip = request.headers.get('cf-connecting-ip') || 'local';
@@ -47,30 +57,26 @@ async function route(request, env, ctx) {
       const wait = Math.ceil((st.since + FAIL_WINDOW - Date.now()) / 60000);
       throw new HttpError(429, `Trop d'essais ratés — réessaie dans ${wait} min`);
     }
-    const body = await request.json().catch(() => ({}));
-    if (!(await checkCode(env, body.password))) {
+    const s = await login(env, (await body(request))?.password);
+    if (!s) {
       FAILS.set(ip, { since: st?.since ?? Date.now(), n: (st?.n ?? 0) + 1 });
       await new Promise((res) => setTimeout(res, 600));
-      throw new HttpError(401, 'Code invalide ou expiré — vérifie le dernier MP du bot (ou /code)');
+      throw new HttpError(401, 'Pass invalide, expiré ou supprimé (owners : vérifie le dernier MP du bot)');
     }
     FAILS.delete(ip);
-    return json(await makeSession(env));
+    return json(s);
   }
 
-  // Renouvellement de session (le site le fait tout seul tant qu'il est ouvert).
-  if (m === 'POST' && p === '/api/session') {
-    const auth = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
-    return json(await refreshSession(env, auth));
-  }
+  if (m === 'POST' && p === '/api/session') return json(await refreshSession(env, bearer(request)));
 
-  // Téléchargement : session OU lien signé propre au fichier.
+  // Téléchargement : session (jeton dans l'URL, pour <img>/<video>) OU lien signé (anciens fichiers en clair).
   if ((r = p.match(/^\/api\/files\/(\d+)\/download$/)) && m === 'GET') {
-    const ok = (await checkSession(env, url.searchParams.get('t'))) || (await checkFileLink(env, r[1], url.searchParams.get('dl')));
-    if (!ok) throw new HttpError(401, 'Lien expiré');
-    return downloadFile(env, ctx, r[1], { inline: url.searchParams.has('inline'), rangeHeader: request.headers.get('range') });
+    const who = await whoIs(env, url.searchParams.get('t'));
+    if (!who && !(await checkFileLink(env, r[1], url.searchParams.get('dl')))) throw new HttpError(401, 'Lien expiré');
+    return downloadFile(env, ctx, r[1], { inline: url.searchParams.has('inline'), rangeHeader: request.headers.get('range'), who });
   }
 
-  // Chat P2P : WebSocket de signalisation. Salon « coffre » = session exigée ; salon d'invitation = lien signé.
+  // Chat P2P : WebSocket de signalisation. Salon commun = session exigée ; salon d'invitation = lien signé.
   if (m === 'GET' && p === '/api/chat') {
     if (request.headers.get('Upgrade') !== 'websocket') throw new HttpError(426, 'WebSocket attendu');
     const origin = request.headers.get('Origin');
@@ -79,7 +85,7 @@ async function route(request, env, ctx) {
     const q = url.searchParams;
     let name;
     if (q.get('room') === 'vault') {
-      if (!(await checkSession(env, q.get('t')))) throw new HttpError(401, 'Session expirée');
+      if (!(await whoIs(env, q.get('t')))) throw new HttpError(401, 'Session expirée');
       name = 'vault';
     } else {
       const id = await checkRoom(env, q.get('room'));
@@ -89,34 +95,67 @@ async function route(request, env, ctx) {
     return env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(request);
   }
 
-  // Tout le reste exige une session (site) ou le jeton admin (bot).
-  const auth = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
-  const isAdmin = await checkAdmin(env, auth);
-  if (!isAdmin && !(await checkSession(env, auth))) throw new HttpError(401, 'Session expirée');
-
-  if (m === 'POST' && p === '/api/chat/rooms') return json(await makeRoom(env));
-  if (m === 'GET' && p === '/api/vault') return json(await getVault(env));
-  if (m === 'POST' && p === '/api/vault') return json(await createVault(env, await request.json().catch(() => null)));
-  if (m === 'GET' && p === '/api/files') return json(await listFiles(env));
-  if (m === 'POST' && p === '/api/files') return json(await createFile(env, await request.json().catch(() => null)));
-  if ((r = p.match(/^\/api\/files\/(\d+)\/parts\/(\d+)$/)) && m === 'PUT') return json(await uploadPart(env, r[1], Number(r[2]), request));
-  if ((r = p.match(/^\/api\/files\/(\d+)\/complete$/)) && m === 'POST') return json(await completeFile(env, r[1]));
-  if ((r = p.match(/^\/api\/files\/(\d+)\/link$/)) && m === 'POST') return json(await fileLink(env, url.origin, r[1]));
-  if ((r = p.match(/^\/api\/files\/(\d+)$/)) && m === 'PATCH') {
-    const body = await request.json().catch(() => null);
-    // la session ne peut que remplacer les métadonnées chiffrées ; renommer en clair reste au bot
-    if (!isAdmin && (body?.name !== undefined || body?.tags !== undefined)) throw new HttpError(403, 'Action réservée au bot');
-    return json(await updateFile(env, r[1], body));
+  // ---------- bot Discord (jeton admin signé avec SEED) ----------
+  if (p.startsWith('/api/admin/')) {
+    if (!(await checkAdmin(env, bearer(request)))) throw new HttpError(401, 'Jeton admin invalide');
+    const acc = accounts(env);
+    const b = m === 'GET' ? null : await body(request);
+    const wrap = async (fn) => { try { return json(await fn()); } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, e.message); } };
+    if (m === 'GET' && p === '/api/admin/offers') return json({ tiers: TIERS, durations: Object.keys(DURATIONS) });
+    if (m === 'POST' && p === '/api/admin/passes') return wrap(() => acc.createPass(b || {}));
+    if (m === 'GET' && p === '/api/admin/passes') return wrap(() => acc.listPasses());
+    if ((r = p.match(/^\/api\/admin\/passes\/([0-9a-f]{8})$/))) {
+      if (m === 'GET') return wrap(async () => (await acc.getPass(r[1])) || Promise.reject(new HttpError(404, 'Pass introuvable')));
+      if (m === 'DELETE') return wrap(() => acc.deletePass(r[1]));
+      if (m === 'PATCH') return wrap(async () => (b?.duration ? acc.extendPass(r[1], b.duration) : b?.tier ? acc.setTier(r[1], b.tier) : Promise.reject(new HttpError(400, 'duration ou tier attendu'))));
+    }
+    if (m === 'POST' && p === '/api/admin/link') return wrap(async () => (await acc.linkDiscord(b?.key, b?.discord)) || Promise.reject(new HttpError(404, 'Pass invalide, expiré ou supprimé')));
+    if (m === 'POST' && p === '/api/admin/unlink') return wrap(() => acc.unlinkDiscord(b?.discord));
+    if ((r = p.match(/^\/api\/admin\/discord\/(\d+)$/)) && m === 'GET') {
+      return wrap(async () => {
+        const pass = await acc.byDiscord(r[1]);
+        if (!pass) return { pass: null };
+        const t = TIERS[pass.tier];
+        return { pass, tier: t, used: await usedBy(env, pass.id), osintUsed: await acc.used(pass.id, 'osint') };
+      });
+    }
+    if (m === 'GET' && p === '/api/admin/files') return json(await listFiles(env, { uid: 'owner', owner: true }));
+    if ((r = p.match(/^\/api\/admin\/files\/(\d+)$/)) && m === 'DELETE') return json(await deleteFile(env, r[1], { uid: 'owner', owner: true }));
+    throw new HttpError(404, 'Route admin inconnue');
   }
-  if ((r = p.match(/^\/api\/files\/(\d+)$/)) && m === 'DELETE') return json(await deleteFile(env, r[1], { admin: isAdmin }));
+
+  // ---------- tout le reste exige une session ----------
+  const who = await whoIs(env, bearer(request));
+  if (!who) throw new HttpError(401, 'Session expirée');
+
+  if (m === 'GET' && p === '/api/me') return json(await me(env, who));
+  // Une recherche OSINT : comptée, refusée au-delà de la limite du niveau.
+  if (m === 'POST' && p === '/api/usage/osint') {
+    if (who.owner) return json({ ok: true, used: 0, limit: null });
+    const res = await accounts(env).use(who.uid, 'osint', TIERS[who.pass.tier].osint);
+    if (!res.ok) throw new HttpError(429, `Limite de ${res.limit} recherches par jour atteinte (niveau ${TIERS[who.pass.tier].label})`);
+    return json(res);
+  }
+  if (m === 'POST' && p === '/api/chat/rooms') return json(await makeRoom(env));
+  if (m === 'GET' && p === '/api/vault') {
+    if (!who.owner) throw new HttpError(403, 'Réservé aux owners');
+    return json(await getVault(env));
+  }
+  if (m === 'GET' && p === '/api/files') return json(await listFiles(env, who));
+  if (m === 'POST' && p === '/api/files') return json(await createFile(env, await body(request), who));
+  if ((r = p.match(/^\/api\/files\/(\d+)\/parts\/(\d+)$/)) && m === 'PUT') return json(await uploadPart(env, r[1], Number(r[2]), request, who));
+  if ((r = p.match(/^\/api\/files\/(\d+)\/complete$/)) && m === 'POST') return json(await completeFile(env, r[1], await body(request), who));
+  if ((r = p.match(/^\/api\/files\/(\d+)\/link$/)) && m === 'POST') {
+    if (!who.owner) throw new HttpError(403, 'Réservé aux owners');
+    return json(await fileLink(env, url.origin, r[1]));
+  }
+  if ((r = p.match(/^\/api\/files\/(\d+)$/)) && m === 'PATCH') return json(await updateFile(env, r[1], await body(request), who));
+  if ((r = p.match(/^\/api\/files\/(\d+)$/)) && m === 'DELETE') return json(await deleteFile(env, r[1], who));
 
   throw new HttpError(404, 'Route inconnue');
 }
 
 export default {
-  // Toutes les 30 min : nouveau code en MP (et mise à jour des commandes du bot si besoin).
-  async scheduled(event, env, ctx) { ctx.waitUntil(rotate(env)); },
-
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
     let res;

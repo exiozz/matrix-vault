@@ -97,7 +97,7 @@ export const openMeta = async (key, m) => JSON.parse(td.decode(await open(key, m
 
 function blockParams(n, i, total) {
   const iv = new Uint8Array(12);
-  iv.set(unb64url(n));
+  iv.set(unb64url(n).subarray(0, 8)); // 8 premiers octets du nonce (la clé est propre au fichier)
   new DataView(iv.buffer).setUint32(8, i);
   return { name: 'AES-GCM', iv, additionalData: te.encode(`mv2:${i}:${i === total - 1 ? 1 : 0}`) };
 }

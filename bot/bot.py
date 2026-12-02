@@ -1,38 +1,45 @@
 """Bot Discord d'AXHUB.
 
-- Envoie le code d'accès en MP à chaque rotation (heure pile et demi-heure) et supprime l'ancien MP.
-- /code, /stats, /remove, /aide : réponses visibles par toi seul, refusées à tout autre compte que OWNER_IDS.
+Tout le monde :
+  /acheter            offres et prix (fichier offres.json), comment payer
+  /connexion          relie ton compte Discord à ton pass (fenêtre privée)
+  /compte             ton niveau, l'expiration, l'espace et les recherches utilisés
+  /deconnexion        délie ton pass de ce compte Discord
+  /aide
+Owners (OWNER_IDS) :
+  /pass creer|liste|info|supprimer|prolonger|niveau   gérer les pass (paiement vérifié à la main)
+  /code               code d'accès owner du moment (il est aussi envoyé en MP à chaque rotation)
+  /stats, /remove     fichiers
 
-Le bot n'a pas la phrase secrète : il ne peut ni lire les fichiers ni leurs noms (tout est chiffré
-dans le navigateur). Il connaît seulement SEED, comme le Worker, pour calculer le même code.
+Le bot ne voit jamais le contenu des fichiers (chiffrés). Il connaît SEED, comme le Worker, pour
+calculer le code owner et signer ses appels admin.
 
-Variables d'environnement (ou fichier .env à côté) :
-  DISCORD_TOKEN  token du bot
-  SEED           la même que celle du Worker
-  WORKER_URL     https://….workers.dev
-  OWNER_IDS      ton ID Discord (plusieurs : séparés par des virgules)
-  SITE_URL       https://exiozz.github.io/matrix-vault/  (facultatif)
+Variables d'environnement (ou fichier .env / env.txt à côté) :
+  DISCORD_TOKEN, SEED, WORKER_URL, OWNER_IDS, SITE_URL (facultatif)
 """
 import asyncio
+import json
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 import aiohttp
 import discord
 from discord import app_commands
 
-from lib import WINDOW, admin_token, current_code, format_size
+from lib import DURATIONS, TIERS, WINDOW, admin_token, current_code, format_size
 
-MARK = "🔑"  # repère des MP de code (pour retrouver et supprimer l'ancien)
+MARK = "🔑"  # repère des MP de code owner (pour retrouver et supprimer l'ancien)
+HERE = Path(__file__).resolve().parent
 
 
 def load_env():
     """Lit .env (ou env.txt) à côté de bot.py. Une variable vide dans le panneau de l'hébergeur
     ne doit pas masquer la valeur du fichier."""
-    here = Path(__file__).resolve().parent
     for name in (".env", "env.txt"):
-        f = here / name
+        f = HERE / name
         if not f.exists():
             continue
         for line in f.read_text(encoding="utf-8-sig").splitlines():
@@ -58,21 +65,50 @@ if missing:
     )
 
 
+def offers() -> dict:
+    """offres.json (modifiable à chaud, relu à chaque /acheter)."""
+    try:
+        return json.loads((HERE / "offres.json").read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError as e:
+        print(f"offres.json invalide : {e}")
+        return {}
+
+
 def code_message(code: str, left: int) -> str:
     return (
-        f"{MARK} **Code d'accès** (encore {left // 60} min {left % 60:02d} s) :\n```\n{code}\n```"
+        f"{MARK} **Code owner** (encore {left // 60} min {left % 60:02d} s) :\n```\n{code}\n```"
         + (f"\n{SITE}" if SITE else "")
-        + "\n-# Colle ce message entier sur le site, le code est extrait tout seul."
+        + "\n-# Colle ce message entier sur le site."
     )
 
 
-async def worker(method: str, path: str):
+def when(ts: Optional[int]) -> str:
+    if ts is None:
+        return "à vie"
+    return f"<t:{ts}:f> (<t:{ts}:R>)"
+
+
+def pass_line(p: dict) -> str:
+    t = TIERS.get(p["tier"], {}).get("label", p["tier"])
+    who = f" · <@{p['discord']}>" if p.get("discord") else ""
+    note = f" · {p['note']}" if p.get("note") else ""
+    exp = "à vie" if p.get("expires") is None else f"<t:{p['expires']}:R>"
+    return f"`{p['id']}` **{t}** · {p['status']} · fin {exp}{who}{note}"
+
+
+class WorkerError(Exception):
+    pass
+
+
+async def worker(method: str, path: str, body: Optional[dict] = None):
     """Appel au Worker avec un jeton admin (signé avec SEED, valable 5 min)."""
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
-        async with s.request(method, WORKER + path, headers={"Authorization": f"Bearer {admin_token(SEED)}"}) as r:
+        async with s.request(method, WORKER + path, json=body, headers={"Authorization": f"Bearer {admin_token(SEED)}"}) as r:
             data = await r.json(content_type=None)
             if r.status >= 400:
-                raise RuntimeError((data or {}).get("error") or f"Erreur {r.status}")
+                raise WorkerError((data or {}).get("error") or f"Erreur {r.status}")
             return data
 
 
@@ -83,11 +119,12 @@ class Bot(discord.Client):
         self.last_dm = {}  # owner id → message du dernier code
 
     async def setup_hook(self):
+        self.tree.add_command(PassGroup())
         await self.tree.sync()
         self.loop.create_task(self.rotation())
 
     async def on_ready(self):
-        print(f"Connecté : {self.user} — commandes /code /stats /remove /aide enregistrées")
+        print(f"Connecté : {self.user} — commandes enregistrées")
         print(f"Inviter le bot : https://discord.com/oauth2/authorize?client_id={self.user.id}&scope=bot+applications.commands&permissions=0")
 
     async def send_code(self):
@@ -96,8 +133,7 @@ class Bot(discord.Client):
             try:
                 user = await self.fetch_user(uid)
                 dm = user.dm_channel or await user.create_dm()
-                # supprime l'ancien MP (y compris ceux d'avant un redémarrage du bot)
-                old = [self.last_dm.get(uid)] if self.last_dm.get(uid) else [
+                old = [self.last_dm[uid]] if uid in self.last_dm else [
                     m async for m in dm.history(limit=25) if m.author.id == self.user.id and m.content.startswith(MARK)
                 ]
                 for m in old:
@@ -113,18 +149,18 @@ class Bot(discord.Client):
         await self.wait_until_ready()
         await self.send_code()
         while not self.is_closed():
-            # se réveille juste après la prochaine rotation
             await asyncio.sleep(WINDOW - (time.time() % WINDOW) + 2)
             await self.send_code()
 
 
 bot = Bot()
+is_owner = lambda it: it.user.id in OWNERS  # noqa: E731
 
 
 def owner_only():
     async def pred(it: discord.Interaction) -> bool:
-        if it.user.id not in OWNERS:
-            await it.response.send_message("⛔ Ce bot est privé.", ephemeral=True)
+        if not is_owner(it):
+            await it.response.send_message("⛔ Réservé aux owners.", ephemeral=True)
             return False
         return True
     return app_commands.check(pred)
@@ -134,57 +170,201 @@ def owner_only():
 async def on_error(it: discord.Interaction, err: app_commands.AppCommandError):
     if isinstance(err, app_commands.CheckFailure):
         return
-    msg = f"❌ {getattr(err, 'original', err)}"
+    orig = getattr(err, "original", err)
+    msg = f"❌ {orig}" if isinstance(orig, WorkerError) else f"❌ Erreur : {orig}"
+    if not isinstance(orig, WorkerError):
+        print("Erreur de commande :", repr(orig))
     if it.response.is_done():
         await it.followup.send(msg, ephemeral=True)
     else:
         await it.response.send_message(msg, ephemeral=True)
 
 
-@bot.tree.command(name="code", description="Code d'accès actuel au site")
+# ---------- tout le monde ----------
+
+@bot.tree.command(name="acheter", description="Voir les offres et comment acheter un pass")
+async def cmd_acheter(it: discord.Interaction):
+    o = offers()
+    prix = o.get("prix", {})
+    e = discord.Embed(title="🔑 Pass AXHUB", description=o.get("intro", "Un pass donne accès au site et au bot."), color=0xFF3048)
+    for key, t in TIERS.items():
+        p = prix.get(key, {})
+        tarifs = " · ".join(f"{DURATIONS[d]['label']} : **{p[d]}**" for d in DURATIONS if p.get(d)) or "prix à venir"
+        e.add_field(name=f"{t['label']}", value=f"{t['desc']}\n{tarifs}", inline=False)
+    e.add_field(name="Comment payer", value=o.get("paiement", "Contacte un owner pour payer."), inline=False)
+    e.set_footer(text="Après paiement, un owner te donne ton pass. Ensuite : /connexion")
+    await it.response.send_message(embed=e, ephemeral=True)
+
+
+class LinkModal(discord.ui.Modal, title="Connexion avec ton pass"):
+    key = discord.ui.TextInput(label="Ton pass (30 caractères)", min_length=30, max_length=60, placeholder="colle ton pass ici")
+
+    async def on_submit(self, it: discord.Interaction):
+        await it.response.defer(ephemeral=True, thinking=True)
+        try:
+            p = await worker("POST", "/api/admin/link", {"key": "".join(str(self.key.value).split()), "discord": str(it.user.id)})
+        except WorkerError as e:
+            await it.followup.send(f"❌ {e}", ephemeral=True)
+            return
+        t = TIERS.get(p["tier"], {}).get("label", p["tier"])
+        await it.followup.send(f"✅ Connecté : pass **{t}**, fin {when(p.get('expires'))}.\nLe même pass sert à te connecter au site{f' : {SITE}' if SITE else ''}. Tape /compte pour le détail.", ephemeral=True)
+
+
+@bot.tree.command(name="connexion", description="Relier ton compte Discord à ton pass")
+async def cmd_connexion(it: discord.Interaction):
+    await it.response.send_modal(LinkModal())
+
+
+@bot.tree.command(name="deconnexion", description="Délier ton pass de ce compte Discord")
+async def cmd_deconnexion(it: discord.Interaction):
+    await it.response.defer(ephemeral=True)
+    await worker("POST", "/api/admin/unlink", {"discord": str(it.user.id)})
+    await it.followup.send("👋 Pass délié de ce compte Discord. Il reste valable sur le site.", ephemeral=True)
+
+
+@bot.tree.command(name="compte", description="Ton pass : niveau, expiration, espace et recherches")
+async def cmd_compte(it: discord.Interaction):
+    await it.response.defer(ephemeral=True)
+    d = await worker("GET", f"/api/admin/discord/{it.user.id}")
+    p = d.get("pass")
+    if not p:
+        extra = "\nTu es owner : connecte-toi au site avec /code." if is_owner(it) else ""
+        await it.followup.send(f"Aucun pass relié à ce compte. /acheter pour en avoir un, puis /connexion.{extra}", ephemeral=True)
+        return
+    t = d["tier"]
+    osint = "illimitées" if t.get("osint") is None else f"{d['osintUsed']} / {t['osint']} aujourd'hui"
+    e = discord.Embed(title=f"Pass {t['label']}", color=0xFF3048)
+    e.add_field(name="Statut", value=p["status"])
+    e.add_field(name="Fin", value=when(p.get("expires")))
+    e.add_field(name="Espace", value=f"{format_size(d['used'])} / {format_size(t['quota'])}")
+    e.add_field(name="Recherches OSINT", value=osint)
+    e.add_field(name="Outils OSINT", value="tous" if t.get("tools") is None else f"{t['tools']} outils")
+    if SITE:
+        e.add_field(name="Site", value=SITE, inline=False)
+    await it.followup.send(embed=e, ephemeral=True)
+
+
+@bot.tree.command(name="aide", description="Les commandes du bot")
+async def cmd_aide(it: discord.Interaction):
+    lines = [
+        "**AXHUB** : espace de fichiers chiffrés, outils OSINT et chat, accessible avec un pass.",
+        "`/acheter` : offres et prix · `/connexion` : relier ton pass · `/compte` : ton abonnement · `/deconnexion`",
+    ]
+    if is_owner(it):
+        lines += [
+            "**Owners** :",
+            "`/pass creer niveau duree [note]` : crée un pass (après paiement) et te le donne",
+            "`/pass liste` · `/pass info id` · `/pass supprimer id` · `/pass prolonger id duree` · `/pass niveau id niveau`",
+            "`/code` : ton code owner (aussi envoyé en MP toutes les 30 min) · `/stats` · `/remove id`",
+        ]
+    await it.response.send_message("\n".join(lines), ephemeral=True)
+
+
+# ---------- owners ----------
+
+TIER_CHOICES = [app_commands.Choice(name=t["label"], value=k) for k, t in TIERS.items()]
+DURATION_CHOICES = [app_commands.Choice(name=d["label"], value=k) for k, d in DURATIONS.items()]
+
+
+class PassGroup(app_commands.Group):
+    def __init__(self):
+        super().__init__(name="pass", description="Gérer les pass (owners)")
+
+    async def interaction_check(self, it: discord.Interaction) -> bool:
+        if not is_owner(it):
+            await it.response.send_message("⛔ Réservé aux owners.", ephemeral=True)
+            return False
+        return True
+
+    @app_commands.command(name="creer", description="Créer un pass (après avoir vérifié le paiement)")
+    @app_commands.describe(niveau="Niveau d'accès", duree="Durée", note="Pour t'y retrouver (pseudo de l'acheteur…)")
+    @app_commands.choices(niveau=TIER_CHOICES, duree=DURATION_CHOICES)
+    async def creer(self, it: discord.Interaction, niveau: app_commands.Choice[str], duree: app_commands.Choice[str], note: Optional[str] = None):
+        await it.response.defer(ephemeral=True)
+        p = await worker("POST", "/api/admin/passes", {"tier": niveau.value, "duration": duree.value, "note": note or ""})
+        msg = (
+            f"✅ Pass `{p['id']}` créé : **{niveau.name}**, {duree.name}, fin {when(p.get('expires'))}.\n"
+            "À envoyer à l'acheteur (il ne sera plus jamais affiché) :\n"
+            f"```\nTon pass AXHUB ({niveau.name}, {duree.name}) :\n{p['key']}\nSite : {SITE or '(lien du site)'}\nSur le bot : /connexion puis colle ce pass.\n```"
+        )
+        await it.followup.send(msg, ephemeral=True)
+
+    @app_commands.command(name="liste", description="Les pass actifs et expirés")
+    async def liste(self, it: discord.Interaction):
+        await it.response.defer(ephemeral=True)
+        ps = await worker("GET", "/api/admin/passes")
+        if not ps:
+            await it.followup.send("Aucun pass pour l'instant. /pass creer", ephemeral=True)
+            return
+        actifs = sum(1 for p in ps if p["active"])
+        text = f"**{len(ps)}** pass ({actifs} actifs) :\n" + "\n".join(pass_line(p) for p in ps[:40])
+        if len(ps) > 40:
+            text += f"\n… et {len(ps) - 40} autres"
+        await it.followup.send(text[:1990], ephemeral=True)
+
+    @app_commands.command(name="info", description="Détail d'un pass")
+    async def info(self, it: discord.Interaction, id: str):
+        await it.response.defer(ephemeral=True)
+        p = await worker("GET", f"/api/admin/passes/{id.strip()}")
+        created = datetime.fromtimestamp(p["created"], timezone.utc)
+        await it.followup.send(pass_line(p) + f"\ncréé <t:{int(created.timestamp())}:f>", ephemeral=True)
+
+    @app_commands.command(name="supprimer", description="Supprimer un pass (l'accès est coupé tout de suite)")
+    async def supprimer(self, it: discord.Interaction, id: str):
+        await it.response.defer(ephemeral=True)
+        r = await worker("DELETE", f"/api/admin/passes/{id.strip()}")
+        await it.followup.send("🗑 Pass supprimé : l'accès est coupé." if r.get("ok") else "Pass introuvable ou déjà supprimé.", ephemeral=True)
+
+    @app_commands.command(name="prolonger", description="Ajouter du temps à un pass")
+    @app_commands.choices(duree=DURATION_CHOICES)
+    async def prolonger(self, it: discord.Interaction, id: str, duree: app_commands.Choice[str]):
+        await it.response.defer(ephemeral=True)
+        p = await worker("PATCH", f"/api/admin/passes/{id.strip()}", {"duration": duree.value})
+        await it.followup.send(f"⏳ Prolongé : {pass_line(p)}", ephemeral=True)
+
+    @app_commands.command(name="niveau", description="Changer le niveau d'un pass")
+    @app_commands.choices(niveau=TIER_CHOICES)
+    async def niveau(self, it: discord.Interaction, id: str, niveau: app_commands.Choice[str]):
+        await it.response.defer(ephemeral=True)
+        p = await worker("PATCH", f"/api/admin/passes/{id.strip()}", {"tier": niveau.value})
+        await it.followup.send(f"⬆ Niveau changé : {pass_line(p)}", ephemeral=True)
+
+
+@bot.tree.command(name="code", description="Code owner actuel (connexion au site en owner)")
 @owner_only()
 async def cmd_code(it: discord.Interaction):
     code, left = current_code(SEED)
     await it.response.send_message(code_message(code, left), ephemeral=True)
 
 
-@bot.tree.command(name="stats", description="Nombre de fichiers et volume stocké")
+@bot.tree.command(name="stats", description="Fichiers et pass (owners)")
 @owner_only()
 async def cmd_stats(it: discord.Interaction):
     await it.response.defer(ephemeral=True)
-    files = await worker("GET", "/api/files")
-    enc = sum(1 for f in files if f.get("enc"))
-    legacy = sum(1 for f in files if f.get("legacy"))
+    files = await worker("GET", "/api/admin/files")
+    ps = await worker("GET", "/api/admin/passes")
     total = sum(f.get("size", 0) for f in files)
-    lines = [f"📦 **{len(files)}** fichier{'s' if len(files) > 1 else ''} · {format_size(total)} stockés", f"🔒 {enc} chiffré{'s' if enc > 1 else ''}"]
-    if legacy:
-        lines.append(f"⚠ {legacy} encore en clair : bouton « tout chiffrer » sur le site")
-    lines.append("-# Les noms sont chiffrés : seul le site (avec ta phrase secrète) peut les lire.")
+    pub = sum(1 for f in files if f.get("pub"))
+    old = sum(1 for f in files if f.get("legacy") or f.get("enc") == 2)
+    lines = [
+        f"📦 **{len(files)}** fichier{'s' if len(files) > 1 else ''} · {format_size(total)} · 🌐 {pub} publiés",
+        f"🔑 **{sum(1 for p in ps if p['active'])}** pass actifs sur {len(ps)}",
+    ]
+    if old:
+        lines.append(f"⚠ {old} anciens fichiers à convertir : bouton « tout convertir » sur le site")
     await it.followup.send("\n".join(lines), ephemeral=True)
 
 
-@bot.tree.command(name="remove", description="Supprimer un fichier par son ID (copié sur le site)")
-@app_commands.describe(id="ID du fichier")
+@bot.tree.command(name="remove", description="Supprimer un fichier par son ID (owners)")
+@app_commands.describe(id="ID du fichier (copié sur le site)")
 @owner_only()
 async def cmd_remove(it: discord.Interaction, id: int):
     await it.response.defer(ephemeral=True)
     try:
-        await worker("DELETE", f"/api/files/{id}")
+        await worker("DELETE", f"/api/admin/files/{id}")
         await it.followup.send(f"🗑 Fichier {id} supprimé.", ephemeral=True)
-    except RuntimeError as e:
+    except WorkerError as e:
         await it.followup.send(f"❌ {e}", ephemeral=True)
-
-
-@bot.tree.command(name="aide", description="À quoi sert ce bot")
-@owner_only()
-async def cmd_aide(it: discord.Interaction):
-    await it.response.send_message("\n".join([
-        "**AXHUB** : coffre chiffré de bout en bout.",
-        "`/code` : code d'accès actuel (il change toutes les 30 min, et je te l'envoie aussi en MP)",
-        "`/stats` : nombre de fichiers et volume",
-        "`/remove id` : supprimer un fichier (l'ID se copie sur le site)",
-        "Recherche, aperçu, renommage et tags : sur le site. Je n'ai pas ta phrase secrète, donc je ne peux pas lire les noms.",
-    ]), ephemeral=True)
 
 
 if __name__ == "__main__":

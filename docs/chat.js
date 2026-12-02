@@ -3,7 +3,7 @@
 // messages passent en direct d'un navigateur à l'autre (DataChannel chiffré DTLS). Rien n'est stocké.
 //
 // Salons :
-//  - « coffre »   : personnes connectées au coffre ; clé dérivée de la phrase secrète.
+//  - « général »  : toutes les personnes connectées au site ; clé donnée par le Worker à la connexion.
 //  - invitation   : lien `#chat=<salon signé>~<clé>`. La clé est dans le fragment (#), jamais envoyée au serveur.
 //                   L'invité parle sans code Discord et sans accès aux fichiers.
 import { importRoomKey, newRoomKey, openJson, sealJson } from './crypto.js';
@@ -215,7 +215,7 @@ export function initChat({ API, api, getSession, toast }) {
     const r = rooms.get(active);
     log.replaceChildren();
     if (!r) {
-      log.append(h('p', 'chat-sys', 'Aucun salon. Connecte-toi au coffre pour le salon « coffre », ou crée un lien d\'invitation.'));
+      log.append(h('p', 'chat-sys', 'Aucun salon. Connecte-toi pour le salon « général », ou ouvre un lien d\'invitation.'));
       return;
     }
     if (!r.log.length) log.append(h('p', 'chat-sys', 'Messages en direct entre navigateurs, chiffrés, jamais stockés. Les personnes du salon voient ton adresse IP.'));
@@ -305,11 +305,11 @@ export function initChat({ API, api, getSession, toast }) {
   draw();
 
   return {
-    /** Clé du salon « coffre » (dérivée de la phrase secrète), ou null au verrouillage. */
+    /** Clé du salon « général » (donnée par le Worker), ou null à la déconnexion. */
     setVaultKey(key) {
       if (!key) return removeRoom('vault');
       if (rooms.has('vault')) return;
-      addRoom({ id: 'vault', kind: 'vault', label: 'coffre', key });
+      addRoom({ id: 'vault', kind: 'vault', label: 'général', key });
     },
   };
 }

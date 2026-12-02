@@ -1,7 +1,7 @@
 import { CATEGORIES, HELP, SORTS, categoryOf, cleanTags, extOf, formatSize, runQuery } from './search.js';
 import { DIRECTORY, TOOLS } from './osint.js';
 import { initChat } from './chat.js';
-import { createVault, decryptStream, encryptRange, newFileKey, openFileKey, openMeta, sealMeta, storedSize, unlockVault } from './crypto.js';
+import { decryptStream, encryptRange, importRoomKey as importKey, openFileKey, openMeta, sealMeta, storedSize, unlockVault } from './crypto.js';
 
 const API = String(window.VAULT_API || '').replace(/\/+$/, '');
 const WINDOW = 30 * 60; // doit matcher le Worker
@@ -175,7 +175,7 @@ async function api(path, opts = {}) {
     });
   } catch { throw new Error(NET_ERR); }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && session && !opts.noLogout) logout(data.error && !/^Session expirée$/.test(data.error) ? data.error : 'Session expirée — entre le nouveau code.');
+  if (res.status === 401 && session && !opts.noLogout) logout(data.error && !/^Session expirée$/.test(data.error) ? data.error : 'Session terminée (pass expiré ou supprimé, ou délai dépassé) — reconnecte-toi.');
   if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`);
   return data;
 }
@@ -225,7 +225,7 @@ function tick() {
   $('#rotate').textContent = fmtClock(WINDOW - (now % WINDOW));
   if (session) {
     const left = session.exp - now;
-    if (left <= 0) logout('Session expirée — entre le nouveau code.');
+    if (left <= 0) logout('Session terminée (pass expiré ou supprimé, ou délai dépassé) — reconnecte-toi.');
     else {
       renew();
       const total = Math.max(left, (session.max || session.exp) - now);
@@ -236,7 +236,7 @@ function tick() {
 }
 
 function show(which) {
-  for (const id of ['login', 'unlock', 'app']) $(`#${id}`).hidden = which !== id;
+  for (const id of ['login', 'app']) $(`#${id}`).hidden = which !== id;
   $('#gate').hidden = which === 'app';
   document.body.classList.toggle('in', which === 'app');
   if (which === 'login') setTimeout(() => $('#pw').focus(), 0);
@@ -245,15 +245,15 @@ function show(which) {
 function logout(msg) {
   const was = session;
   session = null; store.set(null);
-  lockVault();
+  resetData();
   setMsg(msg ? `> ${msg}` : was ? '> déconnecté.' : '', !!msg);
   show('login');
 }
 
-// Verrouille le coffre : oublie la clé maître et tout ce qui a été déchiffré (la session reste ouverte).
-function lockVault() {
+// Oublie tout ce qui a été déchiffré (déconnexion).
+function resetData() {
   chatVault(null);
-  mkey = null; files = []; rawJson = ''; keyCache.clear(); queue.length = 0;
+  me = null; files = []; rawJson = ''; keyCache.clear(); queue.length = 0;
   if (pv.open) closePreview();
   $('#list').innerHTML = ''; $('#queue').innerHTML = ''; $('#legacy').hidden = true;
 }
@@ -333,79 +333,50 @@ $('#login-form').addEventListener('submit', async (e) => {
 
 function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
 
-// ---------- déverrouillage : phrase secrète ----------
-// La clé maître est dérivée ici, dans le navigateur, et ne vit qu'en mémoire : recharger la page la redemande.
-let mkey = null, vaultCfg = null;
-const keyCache = new Map(); // id → { k, key, m, meta }
-const LOCK_AFTER = 15 * 60 * 1000; // onglet caché plus de 15 min → verrouillage
-let hiddenAt = 0;
+// ---------- compte ----------
+// Ce que le pass permet (niveau, expiration, espace, recherches OSINT), renvoyé par /api/me.
+let me = null;
+const keyCache = new Map(); // id → { fk, key, m, meta }
 
-function setUMsg(text, err = false) { const m = $('#unlock-msg'); m.className = err ? 'msg err' : 'msg'; m.textContent = text; }
+const fmtLeftDays = (exp) => {
+  const s = exp - Math.floor(Date.now() / 1000);
+  if (s <= 0) return 'expiré';
+  if (s < 3600) return `${Math.ceil(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} j`;
+};
 
-async function showUnlock() {
-  show('unlock');
-  const form = $('#unlock-form');
-  form.dataset.state = 'loading';
-  setUMsg('> lecture du coffre…');
-  try { vaultCfg = (await api('/api/vault')).cfg; }
-  catch (err) { form.dataset.state = 'error'; setUMsg(`> ${err.message}`, true); return; }
-  const create = !vaultCfg;
-  form.dataset.state = create ? 'create' : 'open';
-  $('#unlock-title').textContent = create ? 'créer ta phrase secrète' : 'coffre verrouillé';
-  $('#unlock-desc').innerHTML = create
-    ? 'Elle chiffre <b>tout</b> dans ton navigateur : contenu, noms, types, tags. GitHub, le serveur et le bot ne voient que des octets aléatoires. <b>Personne ne peut la récupérer : si tu l\'oublies, tes fichiers sont perdus pour toujours.</b> 16 caractères minimum ; une phrase de plusieurs mots, c\'est le mieux.'
-    : 'Entre ta phrase secrète pour déchiffrer le coffre. Elle ne quitte jamais ce navigateur.';
-  $('#up-2').hidden = !create;
-  $('#up-1').autocomplete = create ? 'new-password' : 'current-password';
-  $('#unlock-btn').textContent = create ? '[ créer le coffre ]' : '[ déverrouiller ]';
-  setUMsg('');
-  $('#up-1').focus();
+async function loadMe() {
+  me = await api('/api/me');
+  chatVault(await importKey(me.chatKey));
+  drawMe();
 }
 
-$('#unlock-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const form = e.target, btn = $('#unlock-btn');
-  if (form.dataset.state === 'error') return showUnlock();
-  if (!['create', 'open'].includes(form.dataset.state) || btn.disabled) return;
-  const p1 = $('#up-1').value, p2 = $('#up-2').value;
-  if (!p1) return $('#up-1').focus();
-  btn.disabled = true;
-  try {
-    if (form.dataset.state === 'create') {
-      if (p1.length < 16) throw new Error('16 caractères minimum.');
-      if (p1 !== p2) throw new Error('Les deux saisies sont différentes.');
-      setUMsg('> dérivation de la clé (600 000 itérations)…');
-      const { cfg, key, chat } = await createVault(p1);
-      await api('/api/vault', { method: 'POST', body: JSON.stringify(cfg) });
-      mkey = key; vaultCfg = cfg; chatVault(chat);
-    } else {
-      setUMsg('> dérivation de la clé (600 000 itérations)…');
-      const keys = await unlockVault(p1, vaultCfg);
-      if (!keys) throw new Error('Phrase secrète incorrecte.');
-      mkey = keys.key; chatVault(keys.chat);
-    }
-    $('#up-1').value = ''; $('#up-2').value = ''; setUMsg('');
-    eyeMood('happy');
-    await new Promise((r) => setTimeout(r, reduced ? 0 : 450));
-    enter();
-  } catch (err) {
-    setUMsg(`> ${err.message}`, true); shake(form); eyeMood('angry');
-    if (/déjà/.test(err.message)) setTimeout(showUnlock, 1200);
-  } finally { btn.disabled = false; }
-});
-$('#unlock-logout').addEventListener('click', () => logout());
-$('#lock').addEventListener('click', () => { lockVault(); showUnlock(); });
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (mkey && hiddenAt && Date.now() - hiddenAt > LOCK_AFTER && !active) { lockVault(); showUnlock(); setUMsg('> verrouillé automatiquement après 15 min d\'absence'); }
-});
+function drawMe() {
+  if (!me) return;
+  const a = $('#acct');
+  a.className = `acct tier-${me.tier}`;
+  a.replaceChildren();
+  const b = document.createElement('b'); b.textContent = me.label; a.append(b);
+  if (me.expires) { const s = document.createElement('span'); s.textContent = `expire dans ${fmtLeftDays(me.expires)}`; s.title = new Date(me.expires * 1000).toLocaleString('fr-FR'); a.append(s); }
+  else if (!me.owner) { const s = document.createElement('span'); s.textContent = 'à vie'; a.append(s); }
+  const q = $('#quota');
+  q.hidden = me.quota == null;
+  if (me.quota != null) {
+    const pct = Math.min(100, (me.used / me.quota) * 100);
+    $('#quota-bar').style.width = `${pct}%`;
+    $('#quota-bar').classList.toggle('full', pct > 90);
+    $('#quota-txt').textContent = `${formatSize(me.used)} / ${formatSize(me.quota)}`;
+  }
+  drawOsintUsage();
+}
 
 // ---------- onglets ----------
 function setTab(name) {
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
   $('#tab-files').hidden = name !== 'files';
   $('#tab-osint').hidden = name !== 'osint';
-  if (name === 'osint') initOsint();
+  if (name === 'osint') { initOsint(); drawOsintUsage(); }
   local.set('vault.tab', name);
 }
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
@@ -415,7 +386,7 @@ let files = [];
 // Filtres en clair, traduits en requête pour le moteur de recherche (même syntaxe que le bot).
 const SIZE_F = [['<10mo', '< 10 Mo'], ['10mo..100mo', '10 – 100 Mo'], ['100mo..1go', '100 Mo – 1 Go'], ['>1go', '> 1 Go']];
 const DATE_F = [['date:today', "aujourd'hui"], ['after:7d', '7 jours'], ['after:30d', '30 jours'], ['after:1y', '12 mois'], ['before:1y', "+ d'un an"]];
-const f = { type: '', size: '', date: '', tags: [], ...local.get('vault.filters', {}) };
+const f = { scope: '', type: '', size: '', date: '', tags: [], ...local.get('vault.filters', {}) };
 const saveFilters = () => local.set('vault.filters', f);
 
 const sortSel = $('#sort');
@@ -429,28 +400,31 @@ $('#help').innerHTML = `<p>Tu peux taper ces filtres directement dans la barre d
 
 async function enter() {
   if (!session) return;
-  if (!mkey) return showUnlock();
   show('app'); tick();
+  try { await loadMe(); } catch (err) { if (session) toast(err.message); }
   setTab(local.get('vault.tab', 'files'));
   await refresh();
 }
 
-// La liste arrive chiffrée : chaque nom/type/tags est déchiffré ici avec la clé du fichier.
+// La liste arrive chiffrée : nom/type/tags/taille de chaque fichier sont déchiffrés ici, avec la clé
+// du fichier que le Worker donne seulement aux personnes autorisées (propriétaire, ou fichier publié).
 let rawJson = '';
 async function decryptList(raw) {
   return Promise.all(raw.map(async (r) => {
-    if (!r.enc) return { ...r };
+    if (r.legacy) return { ...r };
+    if (r.enc === 2) return { id: r.id, created: r.created, name: `ancien-chiffré-${r.id}`, type: '', tags: [], size: r.size, stored: r.size, enc2: true, k: r.k, n: r.n, m: r.m, mine: true };
+    const base = { id: r.id, created: r.created, stored: r.size, enc: true, pub: !!r.pub, mine: !!r.mine, o: r.o };
     try {
       let c = keyCache.get(r.id);
-      if (!c || c.k !== r.enc.k) { c = { k: r.enc.k, key: await openFileKey(mkey, r.enc.k) }; keyCache.set(r.id, c); }
-      if (c.m !== r.enc.m) { c.meta = await openMeta(c.key, r.enc.m); c.m = r.enc.m; }
+      if (!c || c.fk !== r.fk) { c = { fk: r.fk, key: await importKey(r.fk) }; keyCache.set(r.id, c); }
+      if (c.m !== r.m) { c.meta = await openMeta(c.key, r.m); c.m = r.m; }
       const m = c.meta;
       return {
-        id: r.id, created: m.created || r.created, name: String(m.name || 'sans nom'), type: String(m.type || ''),
-        tags: Array.isArray(m.tags) ? m.tags : [], size: Number(m.size) || 0, stored: r.size, enc: true, key: c.key, n: r.enc.n, meta: m,
+        ...base, created: m.created || r.created, name: String(m.name || 'sans nom'), type: String(m.type || ''),
+        tags: Array.isArray(m.tags) ? m.tags : [], size: Number(m.size) || 0, key: c.key, n: r.n, meta: m,
       };
     } catch {
-      return { id: r.id, created: r.created, name: `illisible-${r.id}`, type: '', tags: [], size: r.size, stored: r.size, enc: true, broken: true };
+      return { ...base, name: `illisible-${r.id}`, type: '', tags: [], size: r.size, broken: true };
     }
   }));
 }
@@ -461,7 +435,7 @@ async function loadFiles(force = false) {
   const json = JSON.stringify(raw);
   if (!force && json === rawJson) return false;
   const next = await decryptList(raw);
-  if (!mkey) return false; // verrouillé pendant le déchiffrement
+  if (!session) return false; // déconnecté pendant le déchiffrement
   rawJson = json; files = next;
   return true;
 }
@@ -489,7 +463,10 @@ function query(skip) {
   if (f.tags.length && skip !== 'tags') parts.push(`tag:${f.tags.join('|')}`);
   return parts.join(' ');
 }
-const count = (q) => runQuery(files, q).results.length;
+// « voir » : tout / mes fichiers / publiés
+const SCOPES = [['', 'tout'], ['mine', 'mes fichiers'], ['pub', 'publiés']];
+const scoped = () => (f.scope === 'mine' ? files.filter((x) => x.mine) : f.scope === 'pub' ? files.filter((x) => x.pub) : files);
+const count = (q) => runQuery(scoped(), q).results.length;
 
 function chips(el, items, isOn, key) {
   el.innerHTML = items.map(([v, label, n]) =>
@@ -497,26 +474,29 @@ function chips(el, items, isOn, key) {
 }
 
 function render() {
-  const { results, errors, words, sorted } = runQuery(files, query(), sortSel.value);
+  const pool = scoped();
+  const { results, errors, words, sorted } = runQuery(pool, query(), sortSel.value);
   pvList = results;
+  chips($('#f-scope'), SCOPES.map(([v, l]) => [v, l, (v === 'mine' ? files.filter((x) => x.mine) : v === 'pub' ? files.filter((x) => x.pub) : files).length]), (v) => f.scope === v, 'scope');
 
   // boutons de filtre avec le nombre de résultats qu'ils donneraient
   const byType = {};
-  for (const x of runQuery(files, query('type')).results) { const c = categoryOf(x); byType[c] = (byType[c] || 0) + 1; }
+  for (const x of runQuery(pool, query('type')).results) { const c = categoryOf(x); byType[c] = (byType[c] || 0) + 1; }
   chips($('#f-type'), Object.entries(CATEGORIES).filter(([k]) => byType[k] || f.type === k).map(([k, c]) => [k, c.label, byType[k] || 0]), (v) => f.type === v, 'type');
   const noSize = query('size'), noDate = query('date');
   chips($('#f-size'), SIZE_F.map(([v, l]) => [v, l, count(`${noSize} size:${v}`)]), (v) => f.size === v, 'size');
   chips($('#f-date'), DATE_F.map(([v, l]) => [v, l, count(`${noDate} ${v}`)]), (v) => f.date === v, 'date');
   const tagCount = {};
-  for (const x of files) for (const t of x.tags || []) tagCount[t] = (tagCount[t] || 0) + 1;
+  for (const x of pool) for (const t of x.tags || []) tagCount[t] = (tagCount[t] || 0) + 1;
   const tags = Object.keys(tagCount).sort((a, b) => tagCount[b] - tagCount[a] || a.localeCompare(b)).slice(0, 24);
   for (const t of f.tags) if (!tags.includes(t)) tags.push(t);
   $('#g-tags').hidden = !tags.length;
   const noTags = query('tags');
   chips($('#f-tags'), tags.map((t) => [t, `#${t}`, count(`${noTags} tag:${t}`)]), (v) => f.tags.includes(v), 'tags');
 
-  const legacy = files.filter((x) => x.legacy);
+  const legacy = files.filter((x) => x.legacy || x.enc2);
   $('#legacy').hidden = !legacy.length;
+  $('#legacy-pass').hidden = !files.some((x) => x.enc2);
   $('#legacy-n').textContent = `${legacy.length} fichier${legacy.length > 1 ? 's' : ''} (${formatSize(legacy.reduce((a, x) => a + x.size, 0))})`;
   const total = files.reduce((a, x) => a + x.size, 0);
   $('#stat-count').textContent = files.length;
@@ -525,7 +505,7 @@ function render() {
   const active = $('#search').value.trim() || f.type || f.size || f.date || f.tags.length;
   $('#reset').hidden = !active;
   $('#info').innerHTML = (errors.length ? `<span class="err">⚠ ${esc(errors.join(' · '))}</span> ` : '') +
-    `<b>${results.length}</b> fichier${results.length > 1 ? 's' : ''} sur ${files.length} · ${formatSize(shownSize)}${sorted ? ' · tri tapé dans la recherche' : ''}`;
+    `<b>${results.length}</b> fichier${results.length > 1 ? 's' : ''} sur ${pool.length} · ${formatSize(shownSize)}${sorted ? ' · tri tapé dans la recherche' : ''}`;
 
   const [sk, sd] = sortSel.value.split('-');
   for (const b of document.querySelectorAll('.thead [data-col]')) b.dataset.dir = !sorted && b.dataset.col === sk ? sd : '';
@@ -533,17 +513,19 @@ function render() {
   $('#list').innerHTML = results.length
     ? results.map((x, i) => `
       <div class="row" style="animation-delay:${Math.min(i, 20) * 15}ms">
-        <button class="row-name" data-act="open" data-id="${x.id}" title="Aperçu de ${esc(x.name)}"><i class="cat">${CATEGORIES[categoryOf(x)].tag}</i>${x.legacy ? '<i class="warn" title="En clair sur GitHub : à chiffrer">⚠</i>' : x.broken ? '<i class="warn" title="Illisible avec cette phrase secrète">✕</i>' : ''}${highlight(x.name, words)}</button>
+        <button class="row-name" data-act="open" data-id="${x.id}" title="Aperçu de ${esc(x.name)}"><i class="cat">${CATEGORIES[categoryOf(x)].tag}</i>${x.legacy ? '<i class="warn" title="En clair sur GitHub : à convertir">⚠</i>' : x.enc2 ? '<i class="warn" title="Ancien chiffrement (phrase secrète) : à convertir">🔑</i>' : x.broken ? '<i class="warn" title="Illisible">✕</i>' : ''}${x.pub ? '<i class="pubmark" title="Publié : visible par tous les connectés">🌐</i>' : ''}${highlight(x.name, words)}</button>
         <span class="row-tags">${(x.tags || []).map((t) => `<button class="tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</span>
         <span class="row-meta">${formatSize(x.size)}</span>
         <span class="row-meta date" title="${esc(new Date(x.created).toLocaleString('fr-FR'))}">${fmtDate(x.created)}</span>
         <button class="row-id" data-act="id" data-id="${x.id}" title="Copier l'ID (pour /remove dans Discord)">${x.id}</button>
         <span class="row-actions">
           <button class="icon" data-act="dl" data-id="${x.id}" title="Télécharger" aria-label="Télécharger ${esc(x.name)}">↓</button>
-          ${x.legacy ? `<button class="icon" data-act="link" data-id="${x.id}" title="Copier un lien de partage (24 h)" aria-label="Lien de partage">⧉</button>` : ''}
+          ${x.legacy && me?.owner ? `<button class="icon" data-act="link" data-id="${x.id}" title="Copier un lien de partage (24 h)" aria-label="Lien de partage">⧉</button>` : ''}
+          ${x.enc && !x.broken && (x.mine || me?.owner) ? `<button class="icon${x.pub ? ' on' : ''}" data-act="pub" data-id="${x.id}" title="${x.pub ? 'Publié : cliquer pour le rendre privé' : 'Privé : cliquer pour le publier (visible par tous les connectés)'}" aria-label="Publier" aria-pressed="${x.pub}">🌐</button>` : ''}
+          ${x.mine || me?.owner ? `<button class="icon del" data-act="del" data-id="${x.id}" title="Supprimer" aria-label="Supprimer ${esc(x.name)}">✕</button>` : ''}
         </span>
       </div>`).join('')
-    : `<p class="empty">&gt; ${files.length ? 'aucun fichier ne correspond — essaie « tout effacer »' : 'vault vide — dépose ton premier fichier'}</p>`;
+    : `<p class="empty">&gt; ${pool.length ? 'aucun fichier ne correspond — essaie « tout effacer »' : f.scope === 'pub' ? 'personne n\'a encore rien publié' : 'rien ici — dépose ton premier fichier'}</p>`;
 }
 
 // ---------- fichiers : contrôles ----------
@@ -589,11 +571,21 @@ $('#list').addEventListener('click', async (e) => {
   try {
     switch (b.dataset.act) {
       case 'id':
-        await navigator.clipboard.writeText(String(x.id)).then(() => toast(`ID copié — pour /remove dans Discord`), () => prompt('ID :', x.id));
+        await navigator.clipboard.writeText(String(x.id)).then(() => toast(`ID copié`), () => prompt('ID :', x.id));
         break;
       case 'open': openPreview(x.id); break;
       case 'dl': download(x); break;
       case 'link': await copyLink(x); break;
+      case 'pub':
+        await api(`/api/files/${x.id}`, { method: 'PATCH', body: JSON.stringify({ pub: !x.pub }) });
+        toast(x.pub ? 'Fichier redevenu privé' : 'Publié : visible par tous les connectés');
+        await refresh();
+        break;
+      case 'del':
+        if (!confirm(`Supprimer définitivement « ${x.name} » ?`)) break;
+        await api(`/api/files/${x.id}`, { method: 'DELETE' });
+        toast('Supprimé'); await refresh(); loadMe().catch(() => {});
+        break;
     }
   } catch (err) { toast(err.message); }
 });
@@ -606,7 +598,8 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 function download(x) {
-  if (x.broken) return toast('Fichier illisible avec cette phrase secrète');
+  if (x.broken) return toast('Fichier illisible');
+  if (x.enc2) return toast('Ancien fichier chiffré : convertis-le d\'abord (bandeau en haut)');
   if (x.enc) return downloadEncrypted(x).catch((err) => toast(err.message));
   const a = document.createElement('a');
   a.href = fileUrl(x, false); a.rel = 'noopener';
@@ -643,9 +636,10 @@ function pvMeta(x) {
     <span>${esc(new Date(x.created).toLocaleString('fr-FR'))}</span>
     <button class="row-id" data-pv-id="${x.id}" title="Copier l'ID">ID ${x.id}</button>
     ${(x.tags || []).map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}
-    ${x.enc && !x.broken ? '<button class="link" data-pv-edit>renommer · tags</button>' : ''}
-    ${x.legacy ? '<span class="warn">⚠ en clair sur GitHub</span> <button class="link" data-pv-migrate>chiffrer ce fichier</button>' : ''}`;
-  $('#pv-link').hidden = !x.legacy;
+    ${x.pub ? '<span class="pubmark">🌐 publié</span>' : ''}
+    ${x.enc && !x.broken && (x.mine || me?.owner) ? '<button class="link" data-pv-edit>renommer · tags</button>' : ''}
+    ${x.legacy ? '<span class="warn">⚠ en clair sur GitHub</span>' : ''}`;
+  $('#pv-link').hidden = !(x.legacy && me?.owner);
   const i = pvList.findIndex((y) => y.id === x.id);
   $('#pv-prev').disabled = i <= 0;
   $('#pv-next').disabled = i < 0 || i >= pvList.length - 1;
@@ -667,7 +661,7 @@ async function openPreview(id) {
   const kind = previewKind(x);
   const fallback = (msg) => `<div class="pv-none"><p>${msg}</p><button class="btn" data-pv-dl>[ télécharger ]</button></div>`;
   let url = kind ? fileUrl(x, true) : '';
-  if (x.broken) { body.innerHTML = fallback('Illisible avec cette phrase secrète.'); if (!pv.open) pv.showModal(); return; }
+  if (x.broken || x.enc2) { body.innerHTML = fallback(x.enc2 ? 'Ancien chiffrement : convertis ce fichier (bandeau en haut).' : 'Fichier illisible.'); if (!pv.open) pv.showModal(); return; }
   if (x.enc && kind) {
     if (x.size > ENC_PREVIEW_MAX) { body.innerHTML = fallback(`Fichier chiffré de ${formatSize(x.size)} : trop lourd pour un aperçu, télécharge-le.`); if (!pv.open) pv.showModal(); return; }
     body.innerHTML = '<p class="muted blink">&gt; déchiffrement…</p>';
@@ -733,7 +727,7 @@ pv.addEventListener('click', (e) => {
 // Le site relit la liste toutes les 5 s (onglet visible) : un /remove, /renommer ou /tags du bot apparaît tout seul.
 const POLL_MS = 5000;
 async function poll() {
-  if (!session || !mkey || document.hidden || $('#app').hidden) return;
+  if (!session || !me || document.hidden || $('#app').hidden) return;
   try {
     const before = new Map(files.map((y) => [y.id, y]));
     const changedList = await loadFiles();
@@ -785,7 +779,7 @@ function jobFail(el, msg) {
 }
 
 function enqueue(list) {
-  if (!mkey) return;
+  if (!me) return;
   const tags = cleanTags($('#upload-tags').value);
   for (const file of list) queue.push({ file, el: jobEl(file.name), tags });
   pump();
@@ -801,20 +795,19 @@ function pump() {
 }
 
 /**
- * Chiffre et envoie un fichier. Rien ne sort en clair : le serveur reçoit une clé chiffrée (k),
- * des métadonnées chiffrées (m) et des morceaux chiffrés.
+ * Chiffre et envoie un fichier. Le Worker donne la clé du fichier (dérivée de sa clé secrète) ;
+ * GitHub ne reçoit que des métadonnées chiffrées (m) et des morceaux chiffrés.
  */
 async function upload({ file, el, tags, extra = {}, name = file.name }) {
   const pct = el.querySelector('.job-pct');
   const bar = el.querySelector('.job-bar i');
   let id;
   try {
-    const { key, k, n } = await newFileKey(mkey);
-    const m = await sealMeta(key, { name, type: file.type || '', tags, size: file.size, ...extra });
     const total = storedSize(file.size);
     const set = (done) => { const p = Math.floor((done / total) * 100); pct.textContent = `${p}% · ${formatSize(done)} / ${formatSize(total)}`; bar.style.width = `${p}%`; };
-    const meta = await api('/api/files', { method: 'POST', body: JSON.stringify({ v: 2, size: total, k, n, m }) });
+    const meta = await api('/api/files', { method: 'POST', body: JSON.stringify({ v: 3, size: total }) });
     id = meta.id;
+    const key = await importKey(meta.fk), n = meta.n;
     for (let i = 0; i < meta.parts; i++) {
       const base = i * meta.chunkSize, end = Math.min(base + meta.chunkSize, total);
       pct.textContent = `chiffrement ${i + 1}/${meta.parts}…`;
@@ -825,12 +818,13 @@ async function upload({ file, el, tags, extra = {}, name = file.name }) {
       }
     }
     pct.textContent = 'finalisation…';
-    await api(`/api/files/${id}/complete`, { method: 'POST' });
+    const m = await sealMeta(key, { name, type: file.type || '', tags, size: file.size, ...extra });
+    await api(`/api/files/${id}/complete`, { method: 'POST', body: JSON.stringify({ m }) });
     bar.style.width = '100%'; pct.textContent = 'chiffré et stocké ✓';
     const r = drop.getBoundingClientRect();
     pulse(r.left + r.width / 2, r.top + r.height / 2); kick(1.5);
     setTimeout(() => el.remove(), 2500);
-    refresh();
+    refresh(); loadMe().catch(() => {});
     return id;
   } catch (err) {
     if (id && session) api(`/api/files/${id}`, { method: 'DELETE' }).catch(() => {});
@@ -845,7 +839,7 @@ function putPart(id, i, blob, onProgress) {
     xhr.setRequestHeader('Authorization', `Bearer ${session.token}`);
     xhr.upload.onprogress = (e) => onProgress(e.loaded);
     xhr.onload = () => {
-      if (xhr.status === 401) { logout('Session expirée — entre le nouveau code.'); return reject(new Error('Session expirée')); }
+      if (xhr.status === 401) { logout('Session terminée (pass expiré ou supprimé, ou délai dépassé) — reconnecte-toi.'); return reject(new Error('Session expirée')); }
       if (xhr.status >= 200 && xhr.status < 300) return resolve();
       let msg = `Erreur ${xhr.status}`; try { msg = JSON.parse(xhr.responseText).error || msg; } catch {}
       reject(new Error(msg));
@@ -858,7 +852,7 @@ function putPart(id, i, blob, onProgress) {
 // ---------- déchiffrement ----------
 async function fetchStored(x) {
   const res = await fetch(fileUrl(x, false)).catch(() => { throw new Error(NET_ERR); });
-  if (res.status === 401) { logout('Session expirée — entre le nouveau code.'); throw new Error('Session expirée'); }
+  if (res.status === 401) { logout('Session terminée (pass expiré ou supprimé, ou délai dépassé) — reconnecte-toi.'); throw new Error('Session expirée'); }
   if (!res.ok) throw new Error(`Erreur ${res.status}`);
   return res;
 }
@@ -931,54 +925,94 @@ function editMeta(x) {
   });
 }
 
-// ---------- migration des anciens fichiers en clair ----------
-// Télécharge l'original, le renvoie chiffré (même nom, tags et date), puis supprime l'original.
+// ---------- conversion des anciens fichiers (owners) ----------
+// En clair, ou chiffrés avec l'ancienne phrase secrète : on récupère l'original, on le renvoie avec le
+// nouveau chiffrement (même nom, tags et date), puis on supprime l'original.
 let migrating = false;
+
+async function readAll(res, total, onPct) {
+  const reader = res.body.getReader();
+  const chunks = []; let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); n += value.length; onPct(Math.floor((n / total) * 100));
+  }
+  return { chunks, n };
+}
+
 async function migrate(list) {
   if (migrating || !list.length) return;
-  if (!confirm(`Chiffrer ${list.length} fichier${list.length > 1 ? 's' : ''} ? Chaque original en clair sera supprimé de GitHub une fois sa copie chiffrée enregistrée.`)) return;
+  let oldKey = null;
+  if (list.some((x) => x.enc2)) {
+    const pass = $('#legacy-pass').value;
+    if (!pass) { toast('Entre ton ancienne phrase secrète pour convertir les fichiers 🔑'); $('#legacy-pass').focus(); return; }
+    const { cfg } = await api('/api/vault');
+    const keys = cfg && (await unlockVault(pass, cfg));
+    if (!keys) { toast('Ancienne phrase secrète incorrecte'); return; }
+    oldKey = keys.key;
+  }
+  if (!confirm(`Convertir ${list.length} fichier${list.length > 1 ? 's' : ''} ? Chaque original sera supprimé de GitHub une fois sa nouvelle copie enregistrée.`)) return;
   migrating = true; active++; rain.floor = 0.9;
   let ok = 0;
   try {
     for (const x of list) {
-      if (!mkey || !session) break;
+      if (!session) break;
       const el = jobEl(x.name, '⚠→🔒');
       const pct = el.querySelector('.job-pct'), bar = el.querySelector('.job-bar i');
+      const prog = (p) => { pct.textContent = `récupération ${p}%`; bar.style.width = `${p}%`; };
       try {
-        const res = await fetchStored(x);
-        const reader = res.body.getReader();
-        const chunks = []; let n = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value); n += value.length;
-          const p = Math.floor((n / x.size) * 100); pct.textContent = `récupération ${p}%`; bar.style.width = `${p}%`;
+        let file;
+        if (x.enc2) {
+          const key = await openFileKey(oldKey, x.k);
+          const meta = await openMeta(key, x.m);
+          el.querySelector('.job-name').lastChild.textContent = meta.name;
+          const res = await fetchStored(x);
+          const out = [];
+          await decryptStream(res.body, key, x.n, meta.size, (b) => out.push(b), (read) => prog(Math.floor((read / x.stored) * 100)));
+          file = new File(out, meta.name, { type: meta.type || '' });
+          await upload({ file, el, tags: meta.tags || [], extra: { created: meta.created || x.created } });
+        } else {
+          const res = await fetchStored(x);
+          const { chunks, n } = await readAll(res, x.size, prog);
+          if (n !== x.size) throw new Error('Téléchargement incomplet');
+          file = new File(chunks, x.name, { type: x.type || '' });
+          await upload({ file, el, tags: x.tags || [], extra: { created: x.created } });
         }
-        if (n !== x.size) throw new Error('Téléchargement incomplet');
-        const file = new File(chunks, x.name, { type: x.type || '' });
-        chunks.length = 0;
-        await upload({ file, el, tags: x.tags || [], extra: { created: x.created } });
         await api(`/api/files/${x.id}`, { method: 'DELETE' });
         ok++;
       } catch (err) { jobFail(el, `${err.message} — l'original est conservé`); }
     }
   } finally {
     migrating = false; active--; if (!active) rain.floor = 0;
+    $('#legacy-pass').value = '';
     await refresh();
-    toast(`${ok}/${list.length} fichier${list.length > 1 ? 's' : ''} chiffré${ok > 1 ? 's' : ''}`);
+    toast(`${ok}/${list.length} fichier${list.length > 1 ? 's' : ''} converti${ok > 1 ? 's' : ''}`);
   }
 }
-$('#legacy-go').addEventListener('click', () => migrate(files.filter((x) => x.legacy)));
+$('#legacy-go').addEventListener('click', () => migrate(files.filter((x) => x.legacy || x.enc2)));
 
 // ---------- OSINT ----------
 let osintReady = false;
+function drawOsintUsage() {
+  const el = $('#osint-usage');
+  if (!el || !me) return;
+  el.textContent = me.osint.limit == null ? `recherches illimitées · niveau ${me.label}` : `${me.osint.used} / ${me.osint.limit} recherches aujourd'hui · niveau ${me.label}`;
+  el.classList.toggle('err', me.osint.limit != null && me.osint.used >= me.osint.limit);
+}
+let osintTier = null;
 function initOsint() {
-  if (osintReady) return;
+  // les outils sont redessinés si le niveau a changé (autre compte connecté)
+  if (osintTier === (me?.tier ?? '')) return;
+  osintTier = me?.tier ?? '';
+  const first = !osintReady;
   osintReady = true;
 
-  $('#tools').innerHTML = TOOLS.map((t) => `
-    <form class="tool" data-tool="${t.id}">
-      <h3>${esc(t.title)}</h3>
+  // Selon le niveau du pass : les premiers outils seulement (Basique), ou tous.
+  const allowed = (i) => me?.tools == null || i < me.tools;
+  $('#tools').innerHTML = TOOLS.map((t, i) => `
+    <form class="tool${allowed(i) ? '' : ' locked'}" data-tool="${t.id}">
+      <h3>${esc(t.title)}${allowed(i) ? '' : ' <span class="lockpill">🔒 Pro</span>'}</h3>
       <p class="muted">${esc(t.desc)}</p>
       <div class="tool-inputs">${t.inputs.map((inp) => {
         if (inp.type === 'select') return `<select name="${inp.name}">${inp.options.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>`;
@@ -986,10 +1020,11 @@ function initOsint() {
         if (inp.type === 'file') return `<input type="file" name="${inp.name}" ${inp.accept ? `accept="${inp.accept}"` : ''}>`;
         return `<input name="${inp.name}" placeholder="${esc(inp.placeholder)}" spellcheck="false" autocomplete="off">`;
       }).join('')}</div>
-      <button class="btn small">[ lancer ]</button>
+      <button class="btn small"${allowed(i) ? '' : ' disabled title="Réservé aux niveaux Pro et Ultime : /acheter sur le bot"'}>[ lancer ]</button>
       <div class="out" aria-live="polite"></div>
     </form>`).join('');
 
+  if (!first) return;
   $('#tools').addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -1001,8 +1036,14 @@ function initOsint() {
       vals[inp.name] = inp.type === 'file' ? el.files[0] : el.value.trim();
     }
     if (tool.inputs.length === 1 && !vals[tool.inputs[0].name]) return;
+    if (form.classList.contains('locked')) return;
     out.innerHTML = '<p class="muted blink">&gt; requête en cours…</p>';
-    try { out.innerHTML = await tool.run(vals); }
+    try {
+      // chaque recherche est comptée par le serveur (limite par jour selon le niveau)
+      const u = await api('/api/usage/osint', { method: 'POST' });
+      if (me) { me.osint.used = u.used; drawOsintUsage(); }
+      out.innerHTML = await tool.run(vals);
+    }
     catch (err) { out.innerHTML = `<p class="err">&gt; ${esc(err.message)}</p>`; }
   });
 
