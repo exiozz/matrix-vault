@@ -15,6 +15,9 @@ Une fois connecté :
 
 ```
 docs/      site (GitHub Pages)           → https://exiozz.github.io/matrix-vault/
+           index.html = page d'accueil publique + structure commune (barre latérale, chat, aperçu)
+           onglets/   = le HTML de chaque onglet : accueil, fiches, fichiers, osint, data, applications, compte
+           boot.js    = insère les onglets puis lance app.js (logique du site)
            crypto.js = chiffrement · search.js = recherche · chat.js = chat P2P · osint.js = outils
 worker/    Cloudflare Worker (gratuit)   → API, comptes (Durable Object SQLite), relais du chat
 bot/       bot Discord en Python          → chez ton hébergeur

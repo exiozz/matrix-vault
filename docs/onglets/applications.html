@@ -1,0 +1,9 @@
+<!-- Onglet « applications » : chargé par boot.js dans index.html. Garder les id (utilisés par app.js). -->
+<main id="tab-apps" role="tabpanel" aria-labelledby="tab-btn-apps" hidden>
+  <p class="section-lead">Les autres outils de l'équipe, utilisables directement d'ici.</p>
+  <div class="apps" id="apps"></div>
+  <div class="app-frame" id="app-frame" hidden>
+    <div class="app-frame-bar"><b id="app-frame-title"></b><span class="spacer"></span><a id="app-frame-out" class="btn small" target="_blank" rel="noopener">ouvrir dans un onglet ↗</a><button id="app-frame-close" class="btn small">fermer</button></div>
+    <iframe id="app-frame-el" title="Application" referrerpolicy="no-referrer" allow="clipboard-write"></iframe>
+  </div>
+</main>

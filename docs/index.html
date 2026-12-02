@@ -254,192 +254,19 @@
         <div class="kpi"><span class="kpi-l">Recherches OSINT</span><b id="kpi-osint">—</b><span class="kpi-s" id="kpi-osint-s">aujourd'hui</span></div>
       </section>
 
-    <!-- ACCUEIL : recherche centrale -->
-    <main id="tab-home" role="tabpanel" aria-labelledby="tab-btn-home" hidden>
-      <section class="omni">
-        <h2>Que cherches-tu&nbsp;?</h2>
-        <p class="muted">Un email, un pseudo, un domaine, une IP, un téléphone ou un nom : la recherche fouille tes fiches et tes fichiers, et prépare les bons outils OSINT.</p>
-        <form id="omni-form" class="omni-form" autocomplete="off">
-          <svg class="omni-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
-          <input id="omni" type="search" placeholder="email, pseudo, domaine, IP, téléphone, nom…" aria-label="Recherche" spellcheck="false">
-          <span id="omni-type" class="omni-type" hidden></span>
-          <button class="btn primary">Rechercher</button>
-        </form>
-        <div class="omni-ex" id="omni-ex"></div>
-      </section>
-      <section id="omni-results" class="omni-results" hidden>
-        <div class="res-side">
-          <div class="res-block"><h3>Dans les fiches</h3><div id="res-fiches" class="res-list"></div></div>
-          <div class="res-block"><h3>Dans les fichiers</h3><div id="res-files" class="res-list"></div></div>
-          <button id="res-new-fiche" class="btn small wide">+ créer une fiche à partir de cette recherche</button>
-        </div>
-        <div class="res-tools">
-          <div class="res-tools-head"><h3>Outils OSINT</h3><span id="res-usage" class="muted"></span><button id="res-run-all" class="btn small">tout lancer</button></div>
-          <div id="res-tools" class="res-tool-list"></div>
-        </div>
-      </section>
-      <section class="modules" aria-label="Modules">
-        <button class="module" data-goto-tab="fiches"><span class="m-ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><circle cx="9.5" cy="10" r="2.2"/><path d="M6.5 16c.7-1.6 1.7-2.4 3-2.4s2.3.8 3 2.4M14 9h3.5M14 12.5h3.5"/></svg></span><b>Fiches</b><span id="mod-fiches">dossiers et carte des liens</span></button>
-        <button class="module" data-goto-tab="files"><span class="m-ico"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span><b>Fichiers</b><span id="mod-files">coffre chiffré</span></button>
-        <button class="module" data-goto-tab="osint"><span class="m-ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></span><b>OSINT</b><span>12 outils + annuaire</span></button>
-        <button class="module" data-goto-tab="apps"><span class="m-ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/></svg></span><b>Applications</b><span>Obscura, SecuCrypt</span></button>
-        <button class="module" data-open-chat><span class="m-ico"><svg viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 17H10l-4.5 3.5V17H5A1.5 1.5 0 0 1 3.5 15.5V7A1.5 1.5 0 0 1 5 5.5z"/></svg></span><b>Chat</b><span>pair à pair</span></button>
-      </section>
-      <section class="recent">
-        <div class="recent-col"><div class="recent-head"><h3>Fiches récentes</h3><button class="link" data-goto-tab="fiches">tout voir</button></div><div id="recent-fiches" class="res-list"></div></div>
-        <div class="recent-col"><div class="recent-head"><h3>Fichiers récents</h3><button class="link" data-goto-tab="files">tout voir</button></div><div id="recent-files" class="res-list"></div></div>
-      </section>
-    </main>
+    <div data-onglet="onglets/accueil.html"></div>
 
-    <!-- FICHES -->
-    <main id="tab-fiches" role="tabpanel" aria-labelledby="tab-btn-fiches" hidden>
-      <div class="fiches-bar">
-        <div class="searchbox"><span aria-hidden="true">⌕</span><input id="fiche-q" type="search" placeholder="chercher dans les fiches…" aria-label="Chercher dans les fiches" spellcheck="false"></div>
-        <select id="fiche-type-f" aria-label="Type de fiche"></select>
-        <div class="seg" role="tablist" aria-label="Affichage"><button data-fview="list" aria-selected="true">Liste</button><button data-fview="map" aria-selected="false">Carte des liens</button></div>
-        <button id="fiche-new" class="btn small primary">+ Nouvelle fiche</button>
-      </div>
-      <p class="fiche-note">Fiches privées et chiffrées comme tes fichiers. N'y mets que des informations obtenues légalement et respecte le RGPD.</p>
-      <div class="fiches-layout" id="fiches-list-view">
-        <aside class="fiche-list" id="fiche-list" aria-label="Fiches"></aside>
-        <section class="fiche-edit" id="fiche-edit"></section>
-      </div>
-      <div class="fiche-map" id="fiche-map" hidden>
-        <svg id="map-svg" aria-label="Carte des liens entre fiches"></svg>
-        <div class="map-help muted">glisser : déplacer · molette : zoom · clic : ouvrir la fiche</div>
-        <div class="map-legend" id="map-legend"></div>
-      </div>
-    </main>
+    <div data-onglet="onglets/fiches.html"></div>
 
-    <!-- FICHIERS -->
-    <main id="tab-files" role="tabpanel" aria-labelledby="tab-btn-files">
-      <label id="drop" class="drop" tabindex="0">
-        <input id="file-input" type="file" multiple hidden>
-        <span class="drop-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span><span class="drop-big">Dépose tes fichiers ici</span>
-        <span class="drop-small">ou cliquer · max 2 Go par fichier · chiffré dans ton navigateur</span>
-      </label>
-      <div class="upload-opts">
-        <div class="upload-tags">
-          <label for="upload-tags">tags des prochains envois</label>
-          <input id="upload-tags" placeholder="ex : perso, 2026" spellcheck="false">
-        </div>
-        <span class="muted">🔒 nom, tags et contenu chiffrés avant l'envoi · privé tant que tu ne publies pas (🌐)</span>
-      </div>
-      <div id="legacy" class="legacy" hidden>
-        <span>⚠ <b id="legacy-n"></b> à convertir au nouveau chiffrement (anciens fichiers en clair ou à phrase secrète).</span>
-        <input id="legacy-pass" type="password" placeholder="ancienne phrase secrète" aria-label="Ancienne phrase secrète" hidden>
-        <button id="legacy-go" class="btn small primary">tout convertir</button>
-      </div>
+    <div data-onglet="onglets/fichiers.html"></div>
 
-      <section id="queue" class="queue" aria-live="polite"></section>
+    <div data-onglet="onglets/osint.html"></div>
 
-      <section class="files">
-        <div class="toolbar">
-          <div class="searchbox">
-            <span aria-hidden="true">&gt;</span>
-            <input id="search" type="search" placeholder="rechercher un fichier par son nom…" aria-label="Rechercher un fichier" spellcheck="false">
-          </div>
-          <label class="sortbox"><span>trier</span><select id="sort" aria-label="Trier"></select></label>
-        </div>
+    <div data-onglet="onglets/data.html"></div>
 
-        <div class="filters">
-          <div class="fgroup"><span class="flabel">voir</span><div id="f-scope" class="chips" role="group" aria-label="Quels fichiers"></div></div>
-          <div class="fgroup"><span class="flabel">type</span><div id="f-type" class="chips" role="group" aria-label="Filtrer par type"></div></div>
-          <div class="fgroup"><span class="flabel">taille</span><div id="f-size" class="chips" role="group" aria-label="Filtrer par taille"></div></div>
-          <div class="fgroup"><span class="flabel">ajouté</span><div id="f-date" class="chips" role="group" aria-label="Filtrer par date d'ajout"></div></div>
-          <div class="fgroup" id="g-tags"><span class="flabel">tags</span><div id="f-tags" class="chips" role="group" aria-label="Filtrer par tag"></div></div>
-        </div>
+    <div data-onglet="onglets/applications.html"></div>
 
-        <div class="infobar">
-          <p id="info" class="info" role="status"></p>
-          <button id="reset" class="link" hidden>tout effacer</button>
-          <button id="help-btn" class="link" aria-expanded="false" aria-controls="help">recherche avancée</button>
-        </div>
-        <div id="help" class="help" hidden></div>
-
-        <div class="thead" role="row">
-          <button data-col="name">nom</button>
-          <span>tags</span>
-          <button data-col="size" class="r">taille</button>
-          <button data-col="date" class="r">date</button>
-          <span class="r">id</span>
-          <span></span>
-        </div>
-        <div id="list" class="list"></div>
-      </section>
-    </main>
-
-    <!-- OSINT -->
-    <main id="tab-osint" role="tabpanel" aria-labelledby="tab-btn-osint" hidden>
-      <p class="osint-note">Sources publiques uniquement. Respecte la vie privée des gens et le RGPD : pas de harcèlement, pas de doxxing.</p>
-      <h2 class="sec">Outils intégrés <span id="osint-usage" class="osint-usage"></span></h2>
-      <div id="tools" class="tools"></div>
-      <div class="dir-head">
-        <h2 class="sec">Annuaire <span id="dir-count"></span></h2>
-        <input id="dir-search" type="search" placeholder="filtrer… (ex : satellite, email, entreprise)" aria-label="Filtrer l'annuaire">
-      </div>
-      <div id="directory" class="directory"></div>
-    </main>
-
-    <!-- DATA -->
-    <main id="tab-data" role="tabpanel" aria-labelledby="tab-btn-data" hidden>
-      <div class="seg data-seg" role="tablist" aria-label="Data">
-        <button data-dview="stats" aria-selected="true">Mes statistiques</button>
-        <button data-dview="breaches" aria-selected="false">Fuites connues</button>
-        <button data-dview="pwd" aria-selected="false">Mot de passe compromis ?</button>
-      </div>
-
-      <section id="dv-stats" class="dv">
-        <div class="dv-tiles" id="dv-tiles"></div>
-        <div class="dv-grid">
-          <article class="dv-card"><h3>Espace par type de fichier</h3><p class="dv-sub">octets stockés, tes fichiers visibles</p><div id="ch-space" class="hbars"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-space"></div></details></article>
-          <article class="dv-card"><h3>Fiches par type</h3><p class="dv-sub">nombre de fiches</p><div id="ch-fiches" class="hbars"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-fiches"></div></details></article>
-          <article class="dv-card dv-wide"><h3>Ajouts par mois</h3><p class="dv-sub">fichiers et fiches ajoutés, 12 derniers mois</p><div id="ch-months" class="cols"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-months"></div></details></article>
-          <article class="dv-card"><h3>Liens entre fiches</h3><p class="dv-sub">les fiches les plus connectées</p><div id="ch-links" class="hbars"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-links"></div></details></article>
-          <article class="dv-card"><h3>Tags les plus utilisés</h3><p class="dv-sub">fichiers et fiches confondus</p><div id="ch-tags" class="hbars"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-tags"></div></details></article>
-        </div>
-      </section>
-
-      <section id="dv-breaches" class="dv" hidden>
-        <p class="section-lead">Le catalogue public des fuites de données connues (source : Have I Been Pwned) : quel site, quand, combien de comptes, quels types de données. <b>Aucune donnée personnelle n'y figure.</b> Pratique pour savoir si un service que toi ou ta structure utilisez a été touché.</p>
-        <div class="dv-tiles" id="br-tiles"></div>
-        <div class="fiches-bar">
-          <div class="searchbox"><span aria-hidden="true">⌕</span><input id="br-q" type="search" placeholder="nom du service ou domaine (ex : linkedin.com)" aria-label="Chercher une fuite" spellcheck="false"></div>
-          <select id="br-sort" aria-label="Trier"><option value="date">plus récentes</option><option value="count">plus grosses</option><option value="name">nom</option></select>
-          <label class="remember"><input type="checkbox" id="br-clean" checked> masquer les listes de spam et fuites non vérifiées</label>
-        </div>
-        <article class="dv-card dv-wide"><h3>Fuites par année</h3><p class="dv-sub">nombre de fuites selon l'année où elles ont eu lieu (filtre de recherche appliqué)</p><div id="ch-years" class="cols"></div></article>
-        <p id="br-info" class="info"></p>
-        <div id="br-list" class="br-list"></div>
-      </section>
-
-      <section id="dv-pwd" class="dv" hidden>
-        <article class="dv-card pwd-card">
-          <h3>Ce mot de passe a-t-il déjà fuité ?</h3>
-          <p class="muted">Vérification Pwned Passwords. Ton mot de passe <b>ne quitte jamais ce navigateur</b> : il est haché ici (SHA-1), et seuls les 5 premiers caractères de l'empreinte sont envoyés. La réponse contient des centaines d'empreintes ; la comparaison se fait ici.</p>
-          <form id="pwd-form" class="pwd-form" autocomplete="off">
-            <input id="pwd-in" type="password" placeholder="mot de passe à vérifier" aria-label="Mot de passe à vérifier" autocomplete="off">
-            <button class="btn primary">Vérifier</button>
-          </form>
-          <div id="pwd-out" class="pwd-out" aria-live="polite"></div>
-        </article>
-      </section>
-    </main>
-
-    <!-- APPLICATIONS -->
-    <main id="tab-apps" role="tabpanel" aria-labelledby="tab-btn-apps" hidden>
-      <p class="section-lead">Les autres outils de l'équipe, utilisables directement d'ici.</p>
-      <div class="apps" id="apps"></div>
-      <div class="app-frame" id="app-frame" hidden>
-        <div class="app-frame-bar"><b id="app-frame-title"></b><span class="spacer"></span><a id="app-frame-out" class="btn small" target="_blank" rel="noopener">ouvrir dans un onglet ↗</a><button id="app-frame-close" class="btn small">fermer</button></div>
-        <iframe id="app-frame-el" title="Application" referrerpolicy="no-referrer" allow="clipboard-write"></iframe>
-      </div>
-    </main>
-
-    <!-- COMPTE -->
-    <main id="tab-account" role="tabpanel" aria-labelledby="tab-btn-account" hidden>
-      <div class="account" id="account"></div>
-    </main>
+    <div data-onglet="onglets/compte.html"></div>
     </div>
   </div>
 
@@ -464,6 +291,6 @@
   <div id="dv-tip" class="dv-tip" role="tooltip" hidden></div>
 
   <script src="config.js"></script>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="boot.js"></script>
 </body>
 </html>

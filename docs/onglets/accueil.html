@@ -1,0 +1,36 @@
+<!-- Onglet « accueil » : chargé par boot.js dans index.html. Garder les id (utilisés par app.js). -->
+<main id="tab-home" role="tabpanel" aria-labelledby="tab-btn-home" hidden>
+  <section class="omni">
+    <h2>Que cherches-tu&nbsp;?</h2>
+    <p class="muted">Un email, un pseudo, un domaine, une IP, un téléphone ou un nom : la recherche fouille tes fiches et tes fichiers, et prépare les bons outils OSINT.</p>
+    <form id="omni-form" class="omni-form" autocomplete="off">
+      <svg class="omni-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+      <input id="omni" type="search" placeholder="email, pseudo, domaine, IP, téléphone, nom…" aria-label="Recherche" spellcheck="false">
+      <span id="omni-type" class="omni-type" hidden></span>
+      <button class="btn primary">Rechercher</button>
+    </form>
+    <div class="omni-ex" id="omni-ex"></div>
+  </section>
+  <section id="omni-results" class="omni-results" hidden>
+    <div class="res-side">
+      <div class="res-block"><h3>Dans les fiches</h3><div id="res-fiches" class="res-list"></div></div>
+      <div class="res-block"><h3>Dans les fichiers</h3><div id="res-files" class="res-list"></div></div>
+      <button id="res-new-fiche" class="btn small wide">+ créer une fiche à partir de cette recherche</button>
+    </div>
+    <div class="res-tools">
+      <div class="res-tools-head"><h3>Outils OSINT</h3><span id="res-usage" class="muted"></span><button id="res-run-all" class="btn small">tout lancer</button></div>
+      <div id="res-tools" class="res-tool-list"></div>
+    </div>
+  </section>
+  <section class="modules" aria-label="Modules">
+    <button class="module" data-goto-tab="fiches"><span class="m-ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><circle cx="9.5" cy="10" r="2.2"/><path d="M6.5 16c.7-1.6 1.7-2.4 3-2.4s2.3.8 3 2.4M14 9h3.5M14 12.5h3.5"/></svg></span><b>Fiches</b><span id="mod-fiches">dossiers et carte des liens</span></button>
+    <button class="module" data-goto-tab="files"><span class="m-ico"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span><b>Fichiers</b><span id="mod-files">coffre chiffré</span></button>
+    <button class="module" data-goto-tab="osint"><span class="m-ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></span><b>OSINT</b><span>12 outils + annuaire</span></button>
+    <button class="module" data-goto-tab="apps"><span class="m-ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/></svg></span><b>Applications</b><span>Obscura, SecuCrypt</span></button>
+    <button class="module" data-open-chat><span class="m-ico"><svg viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 17H10l-4.5 3.5V17H5A1.5 1.5 0 0 1 3.5 15.5V7A1.5 1.5 0 0 1 5 5.5z"/></svg></span><b>Chat</b><span>pair à pair</span></button>
+  </section>
+  <section class="recent">
+    <div class="recent-col"><div class="recent-head"><h3>Fiches récentes</h3><button class="link" data-goto-tab="fiches">tout voir</button></div><div id="recent-fiches" class="res-list"></div></div>
+    <div class="recent-col"><div class="recent-head"><h3>Fichiers récents</h3><button class="link" data-goto-tab="files">tout voir</button></div><div id="recent-files" class="res-list"></div></div>
+  </section>
+</main>

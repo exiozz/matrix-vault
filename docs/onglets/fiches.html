@@ -1,0 +1,19 @@
+<!-- Onglet « fiches » : chargé par boot.js dans index.html. Garder les id (utilisés par app.js). -->
+<main id="tab-fiches" role="tabpanel" aria-labelledby="tab-btn-fiches" hidden>
+  <div class="fiches-bar">
+    <div class="searchbox"><span aria-hidden="true">⌕</span><input id="fiche-q" type="search" placeholder="chercher dans les fiches…" aria-label="Chercher dans les fiches" spellcheck="false"></div>
+    <select id="fiche-type-f" aria-label="Type de fiche"></select>
+    <div class="seg" role="tablist" aria-label="Affichage"><button data-fview="list" aria-selected="true">Liste</button><button data-fview="map" aria-selected="false">Carte des liens</button></div>
+    <button id="fiche-new" class="btn small primary">+ Nouvelle fiche</button>
+  </div>
+  <p class="fiche-note">Fiches privées et chiffrées comme tes fichiers. N'y mets que des informations obtenues légalement et respecte le RGPD.</p>
+  <div class="fiches-layout" id="fiches-list-view">
+    <aside class="fiche-list" id="fiche-list" aria-label="Fiches"></aside>
+    <section class="fiche-edit" id="fiche-edit"></section>
+  </div>
+  <div class="fiche-map" id="fiche-map" hidden>
+    <svg id="map-svg" aria-label="Carte des liens entre fiches"></svg>
+    <div class="map-help muted">glisser : déplacer · molette : zoom · clic : ouvrir la fiche</div>
+    <div class="map-legend" id="map-legend"></div>
+  </div>
+</main>
