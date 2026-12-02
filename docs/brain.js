@@ -14,8 +14,18 @@ const CATS = [
   ['sources', 'Sources & fichiers', '#9887ef'],
   ['events', 'Chronologie', '#eb6263'],
 ];
-const isEmail = (k, v) => /mail/i.test(k) || /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(v);
-const isPhone = (k, v) => /t[ée]l[ée]phone|portable|mobile|num[ée]ro/i.test(k) || /^\+?[\d\s().-]{8,}$/.test(v);
+// Classement d'une valeur : le nom du champ d'abord, la forme de la valeur ensuite.
+const DATE_KEY = /date|naissance|n[ée]\(e\)? le|cr[ée]ation|expiration|apparition|activit[ée]|depuis|ann[ée]e|^le$/i;
+const PHONE_KEY = /t[ée]l[ée]phone|\bt[ée]l\b|portable|mobile|gsm|whatsapp/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+const looksDate = (v) => /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(v) || /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(v) || /^\d{4}$/.test(v);
+const digits = (v) => (v.match(/\d/g) || []).length;
+const looksPhone = (v) => /^\+?[\d\s().-]+$/.test(v) && digits(v) >= 9 && digits(v) <= 15 && !looksDate(v);
+const isEmail = (k, v) => EMAIL_RE.test(v) || (/mail/i.test(k) && v.includes('@'));
+const ID_KEY = /siren|siret|tva|rcs|iban|bic|n°|num[ée]ro (l[ée]gal|client|dossier|fiscal)|code|identifiant|\bid\b|r[ée]f[ée]rence|\bip\b|adresse ip|capital|effectif|chiffre|coordonn[ée]es|gps|latitude|longitude/i;
+const looksIp = (v) => /^(\d{1,3}\.){3}\d{1,3}$/.test(v) || /^[0-9a-f]*:[0-9a-f:]+$/i.test(v);
+const isPhone = (k, v) => !DATE_KEY.test(k) && !ID_KEY.test(k) && !looksDate(v) && !looksIp(v) && !EMAIL_RE.test(v)
+  && (PHONE_KEY.test(k) ? digits(v) >= 6 : looksPhone(v));
 const split = (v) => String(v || '').split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
 
 /** Construit les nœuds et liens à partir d'une fiche. ctx : { fiches, files, ftype, initials, isArcKey }. */
@@ -39,10 +49,11 @@ function buildGraph(d, ctx) {
   };
   for (const f of d.fields || []) {
     if (!f.v?.trim()) continue;
-    for (const v of split(f.v)) {
+    // une adresse ou des coordonnées contiennent des virgules : on les garde entières
+    for (const v of (/adresse|coordonn|gps|position|description|bio/i.test(f.k) && !/mail|ip/i.test(f.k) ? [f.v.trim()] : split(f.v))) {
       if (isEmail(f.k, v)) leaf('emails', v, { act: 'copy', value: v, hint: f.k });
       else if (isPhone(f.k, v)) leaf('phones', v, { act: 'copy', value: v, hint: f.k });
-      else leaf('infos', v, { act: /^https?:\/\//.test(v) ? 'open' : 'copy', value: v, hint: f.k, conf: f.c });
+      else leaf('infos', f.k?.trim() ? `${f.k.trim()} · ${v}` : v, { act: /^https?:\/\//.test(v) ? 'open' : 'copy', value: v, hint: f.k, conf: f.c });
     }
   }
   for (const a of d.accounts || []) if (a.u?.trim() || a.p?.trim()) leaf('accounts', a.p ? `${a.p} · ${a.u}` : a.u, { act: /^https?:\/\//.test(a.u) ? 'open' : 'copy', value: a.u, hint: a.p });
