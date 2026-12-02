@@ -1,7 +1,8 @@
 // AXHUB — Cloudflare Worker : API du site, comptes (pass achetés), relais du chat. Le bot Discord tourne à part (bot/).
 import {
-  HttpError, chatKey, checkAdmin, checkFileLink, checkRoom, completeFile, createFile, deleteFile, downloadFile,
-  fileLink, getVault, listFiles, login, makeRoom, refreshSession, updateFile, uploadPart, usedBy, whoIs,
+  HttpError, chatKey, checkAdmin, checkFileKey, checkFileLink, checkRoom, completeFile, createFile, deleteFile, downloadFile,
+  fetchAsset, fetchPage, fileLink, getVault, listFiles, login, makeFileKey, makeRoom, openFileKeyInfo, refreshSession,
+  updateFile, uploadPart, usedBy, whoIs,
 } from './core.js';
 import { DURATIONS, TIERS, accounts } from './accounts.js';
 
@@ -100,8 +101,10 @@ async function route(request, env, ctx) {
 
   // Téléchargement : session (jeton dans l'URL, pour <img>/<video>) OU lien signé (anciens fichiers en clair).
   if ((r = p.match(/^\/api\/files\/(\d+)\/download$/)) && m === 'GET') {
-    const who = await whoIs(env, url.searchParams.get('t'));
+    let who = await whoIs(env, url.searchParams.get('t'));
     if (!who && !(await checkFileLink(env, r[1], url.searchParams.get('dl')))) throw new HttpError(401, 'Lien expiré');
+    // clé d'archive (ARC-…) : lecture de ce fichier précis, même non publié, pour une personne connectée
+    if (who && url.searchParams.get('k') && (await checkFileKey(env, url.searchParams.get('k'))) === r[1]) who = null;
     return downloadFile(env, ctx, r[1], { inline: url.searchParams.has('inline'), rangeHeader: request.headers.get('range'), who });
   }
 
@@ -167,6 +170,17 @@ async function route(request, env, ctx) {
     return json(res);
   }
   if (m === 'POST' && p === '/api/chat/rooms') return json(await makeRoom(env));
+  // archives de pages web
+  if (m === 'POST' && p === '/api/archive/fetch') {
+    if (!who.owner) {
+      const res = await accounts(env).use(who.uid, 'archive', TIERS[who.pass.tier].archives);
+      if (!res.ok) throw new HttpError(429, `Limite de ${res.limit} archives par jour atteinte (niveau ${TIERS[who.pass.tier].label})`);
+    }
+    return json(await fetchPage((await body(request))?.url, env));
+  }
+  if (m === 'GET' && p === '/api/archive/asset') return fetchAsset(url.searchParams.get('u'), env);
+  if ((r = p.match(/^\/api\/files\/(\d+)\/key$/)) && m === 'POST') return json(await makeFileKey(env, r[1], who));
+  if ((r = p.match(/^\/api\/key\/(ARC-[\w-]+)$/)) && m === 'GET') return json(await openFileKeyInfo(env, r[1]));
   if (m === 'GET' && p === '/api/data/breaches') return breaches(env, ctx);
   if (m === 'GET' && p === '/api/vault') {
     if (!who.owner) throw new HttpError(403, 'Réservé aux owners');

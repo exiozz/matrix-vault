@@ -143,6 +143,62 @@ export async function fileLink(env, origin, id) {
 }
 export const checkFileLink = (env, id, token) => verify(env, `dl:${id}`, token);
 
+// ---------- clés de fichier (archives de pages) ----------
+// ARC-<id>-<signature> : donne la lecture d'un seul fichier à toute personne connectée qui a la clé,
+// même s'il n'est pas publié. Impossible à fabriquer sans SEED ; créée seulement par le propriétaire.
+export async function makeFileKey(env, id, who) {
+  await ownRelease(env, id, who);
+  return { key: `ARC-${id}-${b64url(await hmac(env.SEED, `fkey:${id}`)).slice(0, 18)}` };
+}
+export async function checkFileKey(env, key) {
+  const m = /^ARC-(\d+)-([A-Za-z0-9_-]{18})$/.exec(String(key || '').trim());
+  if (!m) return null;
+  return safeEqual(m[2], b64url(await hmac(env.SEED, `fkey:${m[1]}`)).slice(0, 18)) ? m[1] : null;
+}
+/** Ce qu'il faut pour lire le fichier d'une clé : id, taille, clé de déchiffrement, métadonnées chiffrées. */
+export async function openFileKeyInfo(env, key) {
+  const id = await checkFileKey(env, key);
+  if (!id) throw new HttpError(404, 'Clé d\'archive invalide');
+  const rel = await gh(env, `/releases/${id}`);
+  const meta = parseMeta(rel);
+  if (rel.draft || meta.v !== 3) throw new HttpError(404, 'Archive introuvable (supprimée ?)');
+  return { id: rel.id, size: meta.size, created: created(rel), n: meta.n, m: meta.m, fk: await fileKey(env, meta.n) };
+}
+
+// ---------- récupération de pages web (archives) ----------
+const PAGE_MAX = 6 * 1024 * 1024, ASSET_MAX = 3 * 1024 * 1024;
+function publicUrl(u, env = {}) {
+  let url;
+  try { url = new URL(String(u || '').trim()); } catch { throw new HttpError(400, 'Adresse invalide'); }
+  if (!/^https?:$/.test(url.protocol)) throw new HttpError(400, 'Seules les adresses http(s) sont acceptées');
+  if (env.ARCHIVE_ALLOW_PRIVATE !== '1' && /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.|\[?::1\]?$)/i.test(url.hostname) || /^172\.(1[6-9]|2\d|3[01])\./.test(url.hostname)) throw new HttpError(400, 'Adresse privée refusée');
+  return url;
+}
+async function fetchCapped(url, max, accept) {
+  const r = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AXHUB-archive/1.0)', Accept: accept, 'Accept-Language': 'fr,en;q=0.8' }, cf: { cacheTtl: 0 } });
+  if (!r.ok) throw new HttpError(502, `Le site répond ${r.status}`);
+  const len = Number(r.headers.get('content-length') || 0);
+  if (len > max) throw new HttpError(413, `Trop lourd (${Math.round(len / 1048576)} Mo)`);
+  const buf = new Uint8Array(await r.arrayBuffer());
+  if (buf.length > max) throw new HttpError(413, 'Trop lourd');
+  return { r, buf };
+}
+export async function fetchPage(u, env) {
+  const url = publicUrl(u, env);
+  const { r, buf } = await fetchCapped(url, PAGE_MAX, 'text/html,application/xhtml+xml,*/*;q=0.8');
+  const type = r.headers.get('content-type') || '';
+  if (!/html|xml|text\/plain/i.test(type)) throw new HttpError(415, `Ce n'est pas une page web (${type || 'type inconnu'})`);
+  const cs = /charset=([\w-]+)/i.exec(type)?.[1];
+  let html;
+  try { html = new TextDecoder(cs || 'utf-8').decode(buf); } catch { html = new TextDecoder().decode(buf); }
+  return { html, url: r.url || url.href, type, at: new Date().toISOString() };
+}
+export async function fetchAsset(u, env) {
+  const url = publicUrl(u, env);
+  const { r, buf } = await fetchCapped(url, ASSET_MAX, '*/*');
+  return new Response(buf, { headers: { 'Content-Type': r.headers.get('content-type') || 'application/octet-stream' } });
+}
+
 // ---------- salons de chat sur invitation ----------
 const ROOM_TTL = 7 * 24 * 60 * 60;
 /** Crée un salon : `${id}.${exp}.${sig}`. Seul le propriétaire (session) peut en créer ; le lien vaut 7 jours. */

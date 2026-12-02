@@ -5,9 +5,9 @@ import { DurableObject } from 'cloudflare:workers';
 // Niveaux d'abonnement. quota/maxFile en octets ; osint = recherches OSINT par jour (null = illimité) ;
 // tools = nombre d'outils OSINT intégrés accessibles (null = tous).
 export const TIERS = {
-  basique: { label: 'Basique', quota: 2 * 1024 ** 3, osint: 20, tools: 4 },
-  pro: { label: 'Pro', quota: 20 * 1024 ** 3, osint: 200, tools: null },
-  ultime: { label: 'Ultime', quota: 100 * 1024 ** 3, osint: null, tools: null },
+  basique: { label: 'Basique', quota: 2 * 1024 ** 3, osint: 20, tools: 4, archives: 10 },
+  pro: { label: 'Pro', quota: 20 * 1024 ** 3, osint: 200, tools: null, archives: 100 },
+  ultime: { label: 'Ultime', quota: 100 * 1024 ** 3, osint: null, tools: null, archives: null },
 };
 export const DURATIONS = { '1j': 1, '7j': 7, '30j': 30, vie: null };
 

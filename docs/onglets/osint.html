@@ -1,5 +1,26 @@
 <!-- Onglet « osint » : chargé par boot.js dans index.html. Garder les id (utilisés par app.js). -->
 <main id="tab-osint" role="tabpanel" aria-labelledby="tab-btn-osint" hidden>
+  <section class="arch" aria-labelledby="arch-title">
+    <div class="arch-col">
+      <h2 class="sec" id="arch-title">Archiver une page web</h2>
+      <p class="muted">Enregistre une copie de la page (texte, mise en page, images) dans ton coffre, chiffrée. Tu obtiens une <b>clé d'archive</b> à coller dans une fiche : même si le site est supprimé, la clé redonne la page.</p>
+      <form id="arch-form" class="pwd-form" autocomplete="off">
+        <input id="arch-url" type="url" placeholder="https://exemple.com/page" aria-label="Adresse de la page" spellcheck="false" required>
+        <button class="btn primary">Archiver</button>
+      </form>
+      <p id="arch-msg" class="msg" role="status"></p>
+      <div id="arch-res" class="arch-res" hidden></div>
+    </div>
+    <div class="arch-col">
+      <h2 class="sec">Ouvrir une archive</h2>
+      <p class="muted">Colle une clé <code>ARC-…</code> (depuis une fiche, ou donnée par un membre) pour revoir la page telle qu'elle était.</p>
+      <form id="arch-open-form" class="pwd-form" autocomplete="off">
+        <input id="arch-key" placeholder="ARC-1234-…" aria-label="Clé d'archive" spellcheck="false" required>
+        <button class="btn">Ouvrir</button>
+      </form>
+      <p id="arch-open-msg" class="msg" role="status"></p>
+    </div>
+  </section>
   <p class="osint-note">Sources publiques uniquement. Respecte la vie privée des gens et le RGPD : pas de harcèlement, pas de doxxing.</p>
   <h2 class="sec">Outils intégrés <span id="osint-usage" class="osint-usage"></span></h2>
   <div id="tools" class="tools"></div>

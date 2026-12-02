@@ -2,6 +2,7 @@ import { CATEGORIES, HELP, SORTS, categoryOf, cleanTags, extOf, formatSize, norm
 import { DIRECTORY, TOOLS } from './osint.js';
 import { initChat } from './chat.js';
 import { ZipWriter, readZip } from './zip.js';
+import { APPS } from './apps.js';
 import { b64url, decryptStream, encryptRange, importRoomKey as importKey, openFileKey, openMeta, sealMeta, storedSize, unb64url, unlockVault } from './crypto.js';
 
 const API = String(window.VAULT_API || '').replace(/\/+$/, '');
@@ -743,7 +744,7 @@ $('#list').addEventListener('click', async (e) => {
   } catch (err) { toast(err.message); }
 });
 
-const fileUrl = (x, inline) => `${API}/api/files/${x.id}/download?${inline ? 'inline&' : ''}t=${encodeURIComponent(session.token)}`;
+const fileUrl = (x, inline) => `${API}/api/files/${x.id}/download?${inline ? 'inline&' : ''}t=${encodeURIComponent(session.token)}${x.akey ? `&k=${encodeURIComponent(x.akey)}` : ''}`;
 function saveBlob(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
@@ -807,6 +808,7 @@ let pvUrl = null; // URL blob: d'un aperçu déchiffré, révoquée à la fermet
 async function openPreview(id) {
   const x = files.find((y) => y.id === id);
   if (!x) return;
+  if (x.meta?.archive) return openArchive(x).catch((err) => toast(err.message));
   pvId = id;
   pvMeta(x);
   const body = $('#pv-body');
@@ -1224,15 +1226,29 @@ function initOsint() {
 // les liens pointent vers l'uid de la fiche, qui ne change jamais.
 const FICHE_MIME = 'application/x-axhub-fiche';
 const FTYPES = {
-  personne: { label: 'Personne', color: '#ff3048', glyph: '●', fields: ['Nom complet', 'Pseudos', 'Emails', 'Téléphones', 'Ville', 'Employeur', 'Réseaux sociaux'] },
-  organisation: { label: 'Organisation', color: '#ff8a3d', glyph: '■', fields: ['Raison sociale', 'SIREN / n° légal', 'Site web', 'Adresse', 'Dirigeants'] },
-  pseudo: { label: 'Pseudo', color: '#b46bff', glyph: '@', fields: ['Plateformes', 'Première apparition'] },
-  email: { label: 'Email', color: '#3bb8ff', glyph: '✉', fields: ['Domaine', 'Fuites connues', 'Comptes liés'] },
-  telephone: { label: 'Téléphone', color: '#3bff8a', glyph: '☎', fields: ['Opérateur', 'Pays', 'Comptes liés'] },
-  domaine: { label: 'Domaine / site', color: '#ffd23b', glyph: '◇', fields: ['Registrar', 'Création', 'Hébergeur / IP', 'Sous-domaines'] },
-  lieu: { label: 'Lieu', color: '#2ee6c8', glyph: '⌖', fields: ['Adresse', 'Coordonnées'] },
-  autre: { label: 'Autre', color: '#a98b90', glyph: '◆', fields: [] },
+  personne: { label: 'Personne', color: '#ff3048', glyph: '●', fields: ['Nom complet', 'Alias / pseudos', 'Emails', 'Téléphones', 'Ville', 'Pays', 'Profession', 'Employeur'],
+    extra: ['Site web', 'Langues', 'Formation', 'Centres d\'intérêt', 'Véhicule', 'Description physique', 'Adresse IP connue', 'Proches'] },
+  organisation: { label: 'Organisation', color: '#ff8a3d', glyph: '■', fields: ['Raison sociale', 'Forme juridique', 'SIREN / n° légal', 'Site web', 'Adresse', 'Secteur', 'Dirigeants'],
+    extra: ['Date de création', 'Effectif', 'Chiffre d\'affaires', 'Maison mère', 'Filiales', 'Emails', 'Téléphones'] },
+  pseudo: { label: 'Pseudo', color: '#b46bff', glyph: '@', fields: ['Plateformes', 'Première apparition', 'Dernière activité', 'Langue'],
+    extra: ['Avatar / photo', 'Bio', 'Email associé', 'Fuseau horaire', 'Style d\'écriture'] },
+  email: { label: 'Email', color: '#3bb8ff', glyph: '✉', fields: ['Domaine', 'Fournisseur', 'Fuites connues', 'Comptes liés'],
+    extra: ['Gravatar', 'Première apparition', 'Propriétaire supposé', 'Validité'] },
+  telephone: { label: 'Téléphone', color: '#3bff8a', glyph: '☎', fields: ['Opérateur', 'Pays', 'Type (mobile / fixe)', 'Comptes liés'],
+    extra: ['Messageries (WhatsApp, Telegram…)', 'Propriétaire supposé', 'Annuaire'] },
+  domaine: { label: 'Domaine / site', color: '#ffd23b', glyph: '◇', fields: ['Registrar', 'Création', 'Expiration', 'Hébergeur / IP', 'Serveurs DNS', 'Sous-domaines'],
+    extra: ['Technologies', 'Certificat TLS', 'Emails trouvés', 'Propriétaire', 'Analytics / trackers'] },
+  lieu: { label: 'Lieu', color: '#2ee6c8', glyph: '⌖', fields: ['Adresse', 'Ville', 'Pays', 'Coordonnées'],
+    extra: ['Type de lieu', 'Horaires', 'Propriétaire', 'Photos / Street View'] },
+  autre: { label: 'Autre', color: '#a98b90', glyph: '◆', fields: [], extra: ['Description', 'Date', 'Lieu', 'Référence'] },
 };
+const FSTATUS = [['en-cours', 'En cours'], ['a-verifier', 'À vérifier'], ['confirmee', 'Confirmée'], ['close', 'Close']];
+/** Complète une fiche ancienne avec les nouvelles rubriques. */
+function normFiche(d) {
+  d.fields ||= []; d.tags ||= []; d.sources ||= []; d.links ||= [];
+  d.accounts ||= []; d.events ||= []; d.files ||= []; d.status ||= 'en-cours';
+  return d;
+}
 let fiches = [];          // fiches lisibles : { rid, uid, mine, pub, data }
 const ficheCache = new Map(); // rid → data
 let fcur = null;          // fiche ouverte (copie de travail)
@@ -1265,7 +1281,7 @@ async function loadFiches() {
   $('#mod-fiches').textContent = `${fiches.length} fiche${fiches.length > 1 ? 's' : ''} · carte des liens`;
 }
 
-const ficheText = (d) => norm([d.title, d.subtitle, ftype(d.type).label, ...(d.fields || []).flatMap((f) => [f.k, f.v]), ...(d.tags || []), d.notes, ...(d.sources || [])].join(' '));
+const ficheText = (d) => norm([d.title, d.subtitle, ftype(d.type).label, ...(d.fields || []).flatMap((f) => [f.k, f.v]), ...(d.tags || []), d.notes, ...(d.sources || []), ...(d.accounts || []).flatMap((a) => [a.p, a.u]), ...(d.events || []).map((e) => e.t)].join(' '));
 
 function drawFicheList() {
   const q = norm($('#fiche-q').value.trim()), t = $('#fiche-type-f').value;
@@ -1274,7 +1290,7 @@ function drawFicheList() {
     const ty = ftype(f.data.type);
     const sub = f.data.subtitle || (f.data.fields || []).find((x) => x.v)?.v || '';
     return `<button class="fiche-item${fcur?.uid === f.uid ? ' on' : ''}" data-fiche="${esc(f.uid)}">
-      <span class="fi-ava" style="--c:${ty.color}">${esc(initials(f.data))}</span>
+      <span class="fi-ava" style="--c:${ty.color}">${f.data.photo ? `<img src="${esc(f.data.photo)}" alt="">` : esc(initials(f.data))}</span>
       <span class="fi-txt"><b>${esc(f.data.title || 'Sans titre')}</b><span>${esc(ty.label)}${sub ? ` · ${esc(sub)}` : ''}</span></span>
       <span class="fi-meta">${f.pub ? '🌐' : ''}${(f.data.links || []).length ? `<i>${(f.data.links || []).length}↔</i>` : ''}</span>
     </button>`;
@@ -1287,7 +1303,8 @@ function newFiche(seed = {}) {
   return {
     v: 1, uid: fid(), type, title: seed.title || '', subtitle: '',
     fields: [...ftype(type).fields.map((k) => ({ k, v: '' })), ...(seed.fields || [])].filter((f, i, a) => !(f.v === '' && a.some((g) => g.k === f.k && g.v))),
-    tags: [], notes: '', sources: [], links: [], created: Date.now(), updated: Date.now(),
+    tags: [], notes: '', sources: [], links: [], accounts: [], events: [], files: [], status: 'en-cours', photo: '',
+    created: Date.now(), updated: Date.now(),
   };
 }
 
@@ -1295,6 +1312,7 @@ function openFiche(uid, data = null) {
   if (fdirty && !confirm('Des modifications ne sont pas enregistrées. Les abandonner ?')) return;
   const f = data ? null : fiches.find((x) => x.uid === uid);
   fcur = data ? structuredClone(data) : f ? structuredClone(f.data) : null;
+  if (fcur) normFiche(fcur);
   fdirty = false;
   if (fview === 'map') setFView('list');
   drawFicheEditor(); drawFicheList();
@@ -1306,17 +1324,25 @@ function drawFicheEditor() {
     box.innerHTML = `<div class="fe-empty"><span>◆</span><h3>Choisis une fiche</h3><p class="muted">ou crée-en une nouvelle. Une fiche rassemble tout ce que tu sais sur une personne, une organisation, un pseudo, un domaine… et ses liens avec les autres fiches.</p><button class="btn small primary" data-fe="new">+ Nouvelle fiche</button></div>`;
     return;
   }
+  normFiche(fcur);
   const meta = fiches.find((x) => x.uid === fcur.uid);
   const ro = meta && !meta.mine; // fiche publiée par quelqu'un d'autre : lecture seule
   const ty = ftype(fcur.type);
   const dis = ro ? 'disabled' : '';
   const others = fiches.filter((x) => x.uid !== fcur.uid);
+  const myFiles = files.filter((x) => x.mine && !isFiche(x) && !x.broken);
+  const card = (title, inner, extra = '') => `<section class="fe-card${extra}"><h4>${title}</h4>${inner}</section>`;
+  const filled = fcur.fields.filter((f) => f.v.trim()).length;
   box.innerHTML = `
     <div class="fe-head">
-      <span class="fe-ava" style="--c:${ty.color}">${esc(initials(fcur))}</span>
+      <label class="fe-photo${ro ? ' ro' : ''}" title="${ro ? '' : 'Changer la photo'}" style="--c:${ty.color}">
+        ${fcur.photo ? `<img src="${esc(fcur.photo)}" alt="">` : `<span>${esc(initials(fcur))}</span>`}
+        ${ro ? '' : '<input type="file" accept="image/*" data-photo hidden><i>photo</i>'}
+      </label>
       <div class="fe-titles">
         <input class="fe-title" data-k="title" value="${esc(fcur.title)}" placeholder="Nom de la fiche" ${dis} aria-label="Titre">
         <input class="fe-sub" data-k="subtitle" value="${esc(fcur.subtitle || '')}" placeholder="résumé en une ligne (rôle, alias, contexte…)" ${dis} aria-label="Sous-titre">
+        <div class="fe-status" role="radiogroup" aria-label="Statut">${FSTATUS.map(([k, l]) => `<button role="radio" aria-checked="${fcur.status === k}" data-status="${k}" ${dis}>${l}</button>`).join('')}</div>
       </div>
       <div class="fe-actions">
         ${ro ? '<span class="fe-ro">lecture seule · publiée par un autre membre</span>' : `
@@ -1329,32 +1355,37 @@ function drawFicheEditor() {
     </div>
     <div class="fe-types" role="radiogroup" aria-label="Type">${Object.entries(FTYPES).map(([k, t]) => `<button role="radio" aria-checked="${fcur.type === k}" data-ftype="${k}" style="--c:${t.color}" ${dis}>${t.glyph} ${t.label}</button>`).join('')}</div>
     <div class="fe-grid">
-      <section class="fe-card fe-fields">
-        <h4>Informations</h4>
-        ${(fcur.fields || []).map((f, i) => `<div class="fe-row"><input data-fk="${i}" value="${esc(f.k)}" placeholder="champ" ${dis} aria-label="Nom du champ"><input data-fv="${i}" value="${esc(f.v)}" placeholder="—" ${dis} aria-label="${esc(f.k || 'valeur')}">${ro ? '' : `<button class="icon" data-fdel="${i}" aria-label="Retirer ce champ">×</button>`}</div>`).join('')}
-        ${ro ? '' : '<button class="link" data-fe="addfield">+ ajouter un champ</button>'}
-      </section>
-      <section class="fe-card">
-        <h4>Notes</h4>
-        <textarea data-k="notes" rows="7" placeholder="Ce que tu sais, chronologie, hypothèses…" ${dis}>${esc(fcur.notes || '')}</textarea>
+      ${card(`Informations <span class="muted">${filled} renseigné${filled > 1 ? 's' : ''} · ✓ = confirmé, ? = à vérifier</span>`, `
+        ${fcur.fields.map((f, i) => `<div class="fe-row fe-frow"><input data-fk="${i}" value="${esc(f.k)}" placeholder="champ" ${dis} aria-label="Nom du champ"><input data-fv="${i}" value="${esc(f.v)}" placeholder="—" ${dis} aria-label="${esc(f.k || 'valeur')}"><button class="conf c-${f.c || 'none'}" data-fconf="${i}" ${dis} title="${f.c === 'ok' ? 'confirmé' : f.c === 'doute' ? 'à vérifier' : 'fiabilité non indiquée'} (cliquer pour changer)">${f.c === 'ok' ? '✓' : f.c === 'doute' ? '?' : '·'}</button>${ro ? '' : `<button class="icon" data-fdel="${i}" aria-label="Retirer ce champ">×</button>`}</div>`).join('')}
+        ${ro ? '' : `<div class="fe-addrow"><button class="link" data-fe="addfield">+ ajouter un champ</button>${ftype(fcur.type).extra.filter((k) => !fcur.fields.some((f) => f.k === k)).slice(0, 8).map((k) => `<button class="chip" data-addk="${esc(k)}">+ ${esc(k)}</button>`).join('')}</div>`}`, ' fe-wide')}
+      ${card('Notes', `
+        <textarea data-k="notes" rows="8" placeholder="Ce que tu sais, hypothèses, contexte…" ${dis}>${esc(fcur.notes || '')}</textarea>
         <h4>Tags</h4>
-        <input data-k="tags" value="${esc((fcur.tags || []).join(', '))}" placeholder="ex : enquête-x, prioritaire" ${dis}>
-      </section>
-      <section class="fe-card">
-        <h4>Sources</h4>
-        ${(fcur.sources || []).map((u, i) => `<div class="fe-row fe-src">${ro ? `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>` : `<input data-src="${i}" value="${esc(u)}" placeholder="https://…" aria-label="Source"><a class="icon" href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer" title="Ouvrir">↗</a><button class="icon" data-srcdel="${i}" aria-label="Retirer">×</button>`}</div>`).join('') || '<p class="muted">Aucune source.</p>'}
-        ${ro ? '' : '<button class="link" data-fe="addsrc">+ ajouter une source</button>'}
-      </section>
-      <section class="fe-card">
-        <h4>Liens <span class="muted">(carte des liens)</span></h4>
-        <div class="fe-links">${(fcur.links || []).map((l, i) => {
+        <input data-k="tags" value="${esc((fcur.tags || []).join(', '))}" placeholder="ex : enquête-x, prioritaire" ${dis}>`)}
+      ${card('Comptes en ligne', `
+        ${fcur.accounts.map((a, i) => `<div class="fe-row fe-acc">${ro ? `<span class="fe-plat">${esc(a.p)}</span><a href="${esc(safeUrl(a.u))}" target="_blank" rel="noopener noreferrer">${esc(a.u)}</a>` : `<input data-accp="${i}" value="${esc(a.p)}" placeholder="plateforme" list="plat-list" aria-label="Plateforme"><input data-accu="${i}" value="${esc(a.u)}" placeholder="pseudo ou lien" aria-label="Compte"><button class="icon" data-accdel="${i}" aria-label="Retirer">×</button>`}</div>`).join('') || '<p class="muted">Aucun compte.</p>'}
+        ${ro ? '' : '<button class="link" data-fe="addacc">+ ajouter un compte</button>'}`)}
+      ${card('Chronologie', `
+        <div class="fe-timeline">${[...fcur.events].map((ev, i) => ({ ...ev, i })).sort((a, b) => String(a.d).localeCompare(String(b.d))).map((ev) => `<div class="fe-ev">${ro ? `<span class="ev-d">${esc(ev.d || '?')}</span><span>${esc(ev.t)}</span>` : `<input type="date" data-evd="${ev.i}" value="${esc(ev.d)}" aria-label="Date"><input data-evt="${ev.i}" value="${esc(ev.t)}" placeholder="ce qui s'est passé" aria-label="Événement"><button class="icon" data-evdel="${ev.i}" aria-label="Retirer">×</button>`}</div>`).join('') || '<p class="muted">Aucun événement.</p>'}</div>
+        ${ro ? '' : '<button class="link" data-fe="addev">+ ajouter un événement</button>'}`)}
+      ${card('Sources &amp; archives', `
+        ${fcur.sources.map((u, i) => isArcKey(u)
+          ? `<div class="fe-row fe-src"><span class="src-arch"><code>${esc(u)}</code></span><button class="btn small" data-openarc="${esc(u)}">ouvrir l'archive</button>${ro ? '' : `<button class="icon" data-srcdel="${i}" aria-label="Retirer">×</button>`}</div>`
+          : `<div class="fe-row fe-src">${ro ? `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>` : `<input data-src="${i}" value="${esc(u)}" placeholder="https://…" aria-label="Source"><a class="icon" href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer" title="Ouvrir">↗</a>${u && /^https?:\/\//.test(u) ? `<button class="icon" data-srcarc="${i}" title="Archiver cette page">⤓</button>` : ''}<button class="icon" data-srcdel="${i}" aria-label="Retirer">×</button>`}</div>`).join('') || '<p class="muted">Aucune source.</p>'}
+        ${ro ? '' : '<div class="fe-addrow"><button class="link" data-fe="addsrc">+ ajouter une source</button><button class="link" data-fe="archive">⤓ archiver une page (copie gardée même si le site disparaît)</button><button class="link" data-fe="addkey">+ coller une clé d\'archive</button></div>'}`)}
+      ${card('Fichiers liés', `
+        ${fcur.files.map((id, i) => { const x = files.find((y) => y.id === id); return `<div class="fe-link">${x ? `<span class="cat">${CATEGORIES[categoryOf(x)].tag}</span><button class="link" data-openfile="${id}">${esc(x.name)}</button><span class="fe-rel">${formatSize(x.size)}</span>` : '<span class="fe-rel">fichier introuvable ou non partagé</span>'}${ro ? '' : `<button class="icon" data-filedel="${i}" aria-label="Retirer">×</button>`}</div>`; }).join('') || '<p class="muted">Aucun fichier lié.</p>'}
+        ${ro || !myFiles.length ? '' : `<div class="fe-addlink"><select data-filenew aria-label="Fichier à lier">${myFiles.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button class="btn small" data-fe="addfile">lier</button></div>`}`)}
+      ${card('Liens <span class="muted">(carte des liens)</span>', `
+        <div class="fe-links">${fcur.links.map((l, i) => {
           const o = fiches.find((x) => x.uid === l.to);
           return `<div class="fe-link"><span class="fi-ava sm" style="--c:${ftype(o?.data.type).color}">${esc(o ? initials(o.data) : '?')}</span><button class="link" data-fiche="${esc(l.to)}">${esc(o?.data.title || 'fiche introuvable')}</button><span class="fe-rel">${esc(l.rel || 'lié à')}</span>${ro ? '' : `<button class="icon" data-ldel="${i}" aria-label="Retirer le lien">×</button>`}</div>`;
         }).join('') || '<p class="muted">Aucun lien.</p>'}</div>
-        ${ro || !others.length ? '' : `<div class="fe-addlink"><select data-lnew aria-label="Fiche à lier">${others.map((o) => `<option value="${esc(o.uid)}">${esc(o.data.title || 'Sans titre')} · ${esc(ftype(o.data.type).label)}</option>`).join('')}</select><input data-lrel placeholder="relation (ex : collègue, alias de…)" aria-label="Relation"><button class="btn small" data-fe="addlink">lier</button></div>`}
-        ${backlinks()}
-      </section>
+        ${ro || !others.length ? '' : `<div class="fe-addlink"><select data-lnew aria-label="Fiche à lier">${others.map((o) => `<option value="${esc(o.uid)}">${esc(o.data.title || 'Sans titre')} · ${esc(ftype(o.data.type).label)}</option>`).join('')}</select><input data-lrel placeholder="relation (ex : collègue, alias de…)" aria-label="Relation" list="rel-list"><button class="btn small" data-fe="addlink">lier</button></div>`}
+        ${backlinks()}`)}
     </div>
+    <datalist id="plat-list">${['Instagram', 'X / Twitter', 'Facebook', 'TikTok', 'LinkedIn', 'Snapchat', 'Discord', 'Telegram', 'Reddit', 'YouTube', 'GitHub', 'Twitch', 'Steam', 'WhatsApp', 'Signal'].map((p) => `<option value="${p}">`).join('')}</datalist>
+    <datalist id="rel-list">${['alias de', 'collègue', 'employé de', 'dirigeant de', 'membre de', 'ami', 'famille', 'propriétaire de', 'utilise', 'contacté par'].map((p) => `<option value="${p}">`).join('')}</datalist>
     <p class="fe-foot muted">${meta ? `créée le ${new Date(fcur.created).toLocaleDateString('fr-FR')} · modifiée le ${new Date(fcur.updated).toLocaleString('fr-FR')}` : 'nouvelle fiche, pas encore enregistrée'} · Ctrl+S pour enregistrer</p>`;
 }
 const safeUrl = (u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`);
@@ -1373,13 +1404,39 @@ $('#fiche-edit').addEventListener('input', (e) => {
   else if (t.dataset.fk != null) fcur.fields[+t.dataset.fk].k = t.value;
   else if (t.dataset.fv != null) fcur.fields[+t.dataset.fv].v = t.value;
   else if (t.dataset.src != null) fcur.sources[+t.dataset.src] = t.value.trim();
+  else if (t.dataset.accp != null) fcur.accounts[+t.dataset.accp].p = t.value;
+  else if (t.dataset.accu != null) fcur.accounts[+t.dataset.accu].u = t.value.trim();
+  else if (t.dataset.evd != null) fcur.events[+t.dataset.evd].d = t.value;
+  else if (t.dataset.evt != null) fcur.events[+t.dataset.evt].t = t.value;
   else return;
-  if (t.dataset.k === 'title') { const a = $('#fiche-edit .fe-ava'); if (a) a.textContent = initials(fcur); }
+  if (t.dataset.k === 'title' && !fcur.photo) { const a = $('#fiche-edit .fe-photo span'); if (a) a.textContent = initials(fcur); }
   markDirty();
 });
+$('#fiche-edit').addEventListener('change', async (e) => {
+  const inp = e.target.closest('[data-photo]'); if (!inp || !inp.files[0]) return;
+  try { fcur.photo = await photoDataUrl(inp.files[0]); markDirty(); drawFicheEditor(); } catch (err) { toast(err.message); }
+});
+/** Photo réduite (400 px max, JPEG) : elle est stockée dans la fiche, chiffrée avec elle. */
+async function photoDataUrl(file) {
+  if (!file.type.startsWith('image/')) throw new Error('Choisis une image');
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 400 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
 $('#fiche-edit').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   if (b.dataset.fiche) return openFiche(b.dataset.fiche);
+  if (b.dataset.openarc) return openArchive(b.dataset.openarc).catch((err) => toast(err.message));
+  if (b.dataset.openfile) return openPreview(Number(b.dataset.openfile));
+  if (b.dataset.status) { fcur.status = b.dataset.status; markDirty(); return drawFicheEditor(); }
+  if (b.dataset.fconf != null) { const f = fcur.fields[+b.dataset.fconf]; f.c = f.c === 'ok' ? 'doute' : f.c === 'doute' ? '' : 'ok'; markDirty(); return drawFicheEditor(); }
+  if (b.dataset.addk) { fcur.fields.push({ k: b.dataset.addk, v: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-fv="${fcur.fields.length - 1}"]`)?.focus(); return; }
+  if (b.dataset.accdel != null) { fcur.accounts.splice(+b.dataset.accdel, 1); markDirty(); return drawFicheEditor(); }
+  if (b.dataset.evdel != null) { fcur.events.splice(+b.dataset.evdel, 1); markDirty(); return drawFicheEditor(); }
+  if (b.dataset.filedel != null) { fcur.files.splice(+b.dataset.filedel, 1); markDirty(); return drawFicheEditor(); }
+  if (b.dataset.srcarc != null) return archiveIntoFiche(fcur.sources[+b.dataset.srcarc]);
   if (b.dataset.ftype) {
     // nouveau type : on retire les champs vides de l'ancien modèle, on ajoute ceux du nouveau
     const oldT = ftype(fcur.type).fields;
@@ -1395,6 +1452,17 @@ $('#fiche-edit').addEventListener('click', async (e) => {
     case 'new': return openFiche(null, newFiche());
     case 'addfield': fcur.fields.push({ k: '', v: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-fk="${fcur.fields.length - 1}"]`)?.focus(); return;
     case 'addsrc': fcur.sources.push(''); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-src="${fcur.sources.length - 1}"]`)?.focus(); return;
+    case 'addacc': fcur.accounts.push({ p: '', u: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-accp="${fcur.accounts.length - 1}"]`)?.focus(); return;
+    case 'addev': fcur.events.push({ d: new Date().toISOString().slice(0, 10), t: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-evt="${fcur.events.length - 1}"]`)?.focus(); return;
+    case 'addfile': { const id = Number($('#fiche-edit [data-filenew]').value); if (!fcur.files.includes(id)) { fcur.files.push(id); markDirty(); } return drawFicheEditor(); }
+    case 'archive': { const u = prompt('Adresse de la page à archiver :'); if (u) archiveIntoFiche(u.trim()); return; }
+    case 'addkey': {
+      const k = (prompt('Clé d\'archive (ARC-…) :') || '').trim();
+      if (!k) return;
+      if (!isArcKey(k)) return toast('Ce n\'est pas une clé d\'archive valide');
+      if (!fcur.sources.includes(k)) { fcur.sources.push(k); markDirty(); }
+      return drawFicheEditor();
+    }
     case 'addlink': {
       const to = $('#fiche-edit [data-lnew]').value, rel = $('#fiche-edit [data-lrel]').value.trim().slice(0, 60);
       if (!to || fcur.links.some((l) => l.to === to)) return toast('Déjà liée');
@@ -1416,6 +1484,20 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('beforeunload', (e) => { if (fdirty) e.preventDefault(); });
 
+/** Archive une page et range sa clé dans les sources de la fiche ouverte. */
+async function archiveIntoFiche(u) {
+  if (!u || !/^https?:\/\//i.test(u)) return toast('Adresse invalide (https://…)');
+  toast('Archivage de la page…');
+  try {
+    const a = await archivePage(u, (t) => toast(`Archivage : ${t}`));
+    if (!fcur) return;
+    const i = fcur.sources.indexOf(u);
+    if (!fcur.sources.includes(a.key)) fcur.sources.splice(i >= 0 ? i + 1 : fcur.sources.length, 0, a.key);
+    markDirty(); drawFicheEditor();
+    toast('Page archivée : clé ajoutée aux sources (pense à enregistrer)');
+  } catch (err) { toast(`Archivage impossible : ${err.message}`); }
+}
+
 let fsaving = false;
 async function saveFiche() {
   if (!fcur || fsaving) return;
@@ -1426,6 +1508,8 @@ async function saveFiche() {
   try {
     fcur.fields = fcur.fields.filter((f) => f.k.trim() || f.v.trim());
     fcur.sources = fcur.sources.filter(Boolean);
+    fcur.accounts = fcur.accounts.filter((a) => a.p.trim() || a.u.trim());
+    fcur.events = fcur.events.filter((ev) => ev.t.trim());
     fcur.updated = Date.now();
     const data = structuredClone(fcur);
     const file = new File([JSON.stringify(data)], `${data.title.trim().slice(0, 80)}.fiche`, { type: FICHE_MIME });
@@ -1473,7 +1557,10 @@ async function delFiche() {
 function exportFiche() {
   const d = fcur, ty = ftype(d.type);
   const md = [`# ${d.title || 'Sans titre'}`, d.subtitle ? `_${d.subtitle}_` : '', `Type : ${ty.label}`, '',
-    '## Informations', ...d.fields.filter((f) => f.v).map((f) => `- **${f.k}** : ${f.v}`), '',
+    `Statut : ${(FSTATUS.find(([k]) => k === d.status) || [, 'En cours'])[1]}`, '',
+    '## Informations', ...d.fields.filter((f) => f.v).map((f) => `- **${f.k}** : ${f.v}${f.c === 'ok' ? ' ✓' : f.c === 'doute' ? ' (à vérifier)' : ''}`), '',
+    d.accounts?.length ? `## Comptes en ligne\n${d.accounts.map((a) => `- ${a.p} : ${a.u}`).join('\n')}\n` : '',
+    d.events?.length ? `## Chronologie\n${[...d.events].sort((a, b) => String(a.d).localeCompare(String(b.d))).map((e) => `- ${e.d || '?'} : ${e.t}`).join('\n')}\n` : '',
     d.notes ? `## Notes\n\n${d.notes}\n` : '', d.tags?.length ? `Tags : ${d.tags.map((t) => `#${t}`).join(' ')}\n` : '',
     d.sources?.length ? `## Sources\n${d.sources.map((s) => `- ${s}`).join('\n')}\n` : '',
     d.links?.length ? `## Liens\n${d.links.map((l) => `- ${l.rel || 'lié à'} : ${fiches.find((x) => x.uid === l.to)?.data.title || l.to}`).join('\n')}\n` : '',
@@ -1645,6 +1732,143 @@ $('#zip-import').addEventListener('click', async () => {
     out.textContent = `> ${addedF} fichier${addedF > 1 ? 's' : ''} et ${addedS} fiche${addedS > 1 ? 's' : ''} importés${skipped ? ` · ${skipped} déjà présent${skipped > 1 ? 's' : ''}` : ''}${failed.length ? ` · échec : ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}` : ''}.`;
   } catch (err) { $('#zip-prog').hidden = true; out.className = 'msg err'; out.textContent = `> ${err.message}`; }
   finally { b.disabled = false; }
+});
+
+// ---------- archives de pages web ----------
+// La page est récupérée par le Worker, nettoyée ici (aucun script ne survit), feuilles de style et images
+// intégrées dans le fichier, puis chiffrée et rangée dans le coffre comme un fichier. Clé ARC-… pour la rouvrir.
+const ARC_RE = /^ARC-\d+-[A-Za-z0-9_-]{18}$/;
+const isArcKey = (s) => ARC_RE.test(String(s || '').trim());
+async function assetDataUrl(u) {
+  const r = await fetch(`${API}/api/archive/asset?u=${encodeURIComponent(u)}`, { headers: { Authorization: `Bearer ${session.token}` } });
+  if (!r.ok) throw new Error(String(r.status));
+  const blob = await r.blob();
+  return new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
+}
+async function assetText(u) {
+  const r = await fetch(`${API}/api/archive/asset?u=${encodeURIComponent(u)}`, { headers: { Authorization: `Bearer ${session.token}` } });
+  if (!r.ok) throw new Error(String(r.status));
+  return r.text();
+}
+/** Construit une copie autonome de la page. onStep(texte) pour la progression. */
+async function snapshotPage(url, onStep = () => {}) {
+  onStep('récupération de la page…');
+  const page = await api('/api/archive/fetch', { method: 'POST', body: JSON.stringify({ url }) });
+  const base = page.url;
+  const doc = new DOMParser().parseFromString(page.html, 'text/html');
+  const abs = (u) => { try { return new URL(u, base).href; } catch { return null; } };
+  // rien d'exécutable : scripts, cadres, objets, redirections, gestionnaires d'événements, liens javascript:
+  doc.querySelectorAll('script, noscript, iframe, frame, frameset, object, embed, applet, link[rel~="preload"], link[rel~="modulepreload"], link[rel~="prefetch"], meta[http-equiv]').forEach((e) => e.remove());
+  for (const el of doc.querySelectorAll('*')) {
+    for (const a of [...el.attributes]) {
+      if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+    }
+  }
+  // feuilles de style intégrées (15 max) ; les url(...) relatives deviennent absolues
+  const css = [...doc.querySelectorAll('link[rel~="stylesheet"][href]')].slice(0, 15);
+  for (const [i, l] of css.entries()) {
+    onStep(`styles ${i + 1}/${css.length}…`);
+    const href = abs(l.getAttribute('href'));
+    try {
+      const text = (await assetText(href)).replace(/url\(\s*(['"]?)(?!data:|https?:|#)([^'")]+)\1\s*\)/g, (_, q, u) => `url("${abs(new URL(u, href).href)}")`);
+      const st = doc.createElement('style'); st.textContent = text; l.replaceWith(st);
+    } catch { l.setAttribute('href', href); }
+  }
+  // images intégrées (60 max, 15 Mo en tout)
+  const imgs = [...doc.querySelectorAll('img[src], img[data-src]')].slice(0, 60);
+  let total = 0;
+  for (const [i, im] of imgs.entries()) {
+    onStep(`images ${i + 1}/${imgs.length}…`);
+    const src = abs(im.getAttribute('src') || im.getAttribute('data-src'));
+    im.removeAttribute('srcset'); im.removeAttribute('loading');
+    if (!src || src.startsWith('data:') || total > 15 * 1024 * 1024) { if (src) im.setAttribute('src', src); continue; }
+    try { const d = await assetDataUrl(src); total += d.length; im.setAttribute('src', d); } catch { im.setAttribute('src', src); }
+  }
+  doc.querySelectorAll('picture source').forEach((s) => s.remove());
+  for (const a of doc.querySelectorAll('a[href]')) { const h = abs(a.getAttribute('href')); if (h) a.setAttribute('href', h); }
+  // en-tête : d'où vient la copie
+  const head = doc.head || doc.documentElement.insertBefore(doc.createElement('head'), doc.body);
+  const baseEl = doc.createElement('base'); baseEl.href = base; head.prepend(baseEl);
+  const meta = doc.createElement('meta'); meta.setAttribute('charset', 'utf-8'); head.prepend(meta);
+  const bar = doc.createElement('div');
+  bar.setAttribute('style', 'all:initial;display:block;position:sticky;top:0;z-index:2147483647;padding:8px 14px;background:#0b0b0d;color:#ededf0;font:13px/1.4 system-ui,sans-serif;border-bottom:1px solid #333');
+  bar.textContent = `Archive AXHUB · ${base} · enregistrée le ${new Date(page.at).toLocaleString('fr-FR')}`;
+  doc.body?.prepend(bar);
+  const title = (doc.querySelector('title')?.textContent || new URL(base).hostname).trim().replace(/\s+/g, ' ').slice(0, 120);
+  return { html: `<!doctype html>\n${doc.documentElement.outerHTML}`, url: base, at: page.at, title };
+}
+
+/** Archive une page dans le coffre et renvoie { key, id, title, url }. */
+async function archivePage(url, onStep) {
+  const snap = await snapshotPage(url, onStep);
+  onStep('chiffrement et enregistrement…');
+  const file = new File([snap.html], `${safeName(snap.title)}.html`, { type: 'text/html' });
+  const el = document.createElement('div');
+  el.innerHTML = '<span class="job-pct"></span><span class="job-bar"><i></i></span>';
+  const id = await upload({ file, el, tags: ['archive'], extra: { archive: { url: snap.url, at: snap.at, title: snap.title } } });
+  const { key } = await api(`/api/files/${id}/key`, { method: 'POST' });
+  return { key, id, title: snap.title, url: snap.url, at: snap.at };
+}
+
+/** Ouvre une archive : depuis une clé ARC-…, ou depuis un fichier du coffre. */
+async function openArchive(src) {
+  let x, key = null;
+  if (typeof src === 'string') {
+    key = src.trim();
+    const info = await api(`/api/key/${encodeURIComponent(key)}`);
+    const k = await importKey(info.fk);
+    const meta = await openMeta(k, info.m);
+    x = { id: info.id, name: meta.name, size: meta.size, stored: info.size, key: k, n: info.n, meta, enc: true, akey: key };
+  } else x = src;
+  const html = await (await decryptToBlob(x)).text();
+  const a = x.meta?.archive || {};
+  $('#av-title').textContent = a.title || x.name;
+  $('#av-meta').innerHTML = `<span>${esc(a.url || '')}</span><span>archivée le ${a.at ? esc(new Date(a.at).toLocaleString('fr-FR')) : '?'}</span><span>${formatSize(x.size)}</span>`;
+  $('#av-frame').srcdoc = html;
+  $('#av-orig').href = a.url || '#'; $('#av-orig').hidden = !a.url;
+  if (!key && x.mine !== false) { try { key = (await api(`/api/files/${x.id}/key`, { method: 'POST' })).key; } catch {} }
+  $('#av-key').textContent = key || ''; $('#av-copy').hidden = !key;
+  $('#av-dl').onclick = () => saveBlob(new Blob([html], { type: 'text/html' }), x.name.endsWith('.html') ? x.name : `${x.name}.html`);
+  const dlg = $('#arch-view'); if (!dlg.open) dlg.showModal();
+}
+$('#av-close').addEventListener('click', () => { $('#arch-view').close(); });
+$('#arch-view').addEventListener('close', () => { $('#av-frame').srcdoc = ''; });
+$('#av-copy').addEventListener('click', () => navigator.clipboard.writeText($('#av-key').textContent).then(() => toast('Clé copiée'), () => {}));
+
+$('#arch-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('#arch-msg'), btn = e.target.querySelector('button'), res = $('#arch-res');
+  btn.disabled = true; msg.className = 'msg'; res.hidden = true;
+  try {
+    const a = await archivePage($('#arch-url').value, (t) => { msg.textContent = `> ${t}`; });
+    msg.textContent = '> page archivée ✓';
+    const mine = fiches.filter((f) => f.mine);
+    res.innerHTML = `<div class="arch-ok"><b>${esc(a.title)}</b><span class="muted">${esc(a.url)}</span>
+      <div class="arch-key"><code>${esc(a.key)}</code><button class="btn small" data-ak="copy">copier</button><button class="btn small" data-ak="open">voir</button></div>
+      ${mine.length ? `<div class="arch-key"><select data-ak-fiche aria-label="Fiche">${mine.map((f) => `<option value="${esc(f.uid)}">${esc(f.data.title || 'Sans titre')}</option>`).join('')}</select><button class="btn small primary" data-ak="add">ajouter à la fiche</button></div>` : ''}</div>`;
+    res.dataset.key = a.key; res.hidden = false;
+    $('#arch-url').value = '';
+  } catch (err) { msg.className = 'msg err'; msg.textContent = `> ${err.message}`; }
+  finally { btn.disabled = false; }
+});
+$('#arch-res').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-ak]'); if (!b) return;
+  const key = $('#arch-res').dataset.key;
+  if (b.dataset.ak === 'copy') navigator.clipboard.writeText(key).then(() => toast('Clé copiée'), () => {});
+  if (b.dataset.ak === 'open') openArchive(key).catch((err) => toast(err.message));
+  if (b.dataset.ak === 'add') {
+    const uid = $('#arch-res [data-ak-fiche]').value;
+    const f = fiches.find((x) => x.uid === uid); if (!f) return;
+    setTab('fiches'); openFiche(uid);
+    if (!fcur.sources.includes(key)) fcur.sources.push(key);
+    markDirty(); await saveFiche();
+  }
+});
+$('#arch-open-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('#arch-open-msg'); msg.className = 'msg'; msg.textContent = '> ouverture…';
+  try { await openArchive($('#arch-key').value); msg.textContent = ''; }
+  catch (err) { msg.className = 'msg err'; msg.textContent = `> ${err.message}`; }
 });
 
 // ---------- carte des liens (graphe à forces, en SVG) ----------
@@ -1998,19 +2222,6 @@ $('#pwd-form').addEventListener('submit', async (e) => {
 });
 
 // ---------- applications ----------
-// Les autres outils de l'équipe. « embed » : s'ouvre dans le site (sinon : nouvel onglet).
-const APPS = [
-  {
-    id: 'obscura', name: 'Obscura', url: 'https://exiozz.github.io/obscura/', embed: true, glyph: '◐',
-    desc: 'Transfert de fichiers chiffré de bout en bout (AES-256-GCM), de PC à PC, sans limite de taille et sans rien stocker. La clé reste dans le lien.',
-    tags: ['pair à pair', 'sans limite', 'AES-256'],
-  },
-  {
-    id: 'secucrypt', name: 'SecuCrypt', url: 'https://secucrypt.vercel.app/', embed: true, glyph: '⬢',
-    desc: 'Outil de chiffrement de l\'équipe.',
-    tags: ['chiffrement'],
-  },
-];
 function drawApps() {
   const box = $('#apps');
   if (box.childElementCount) return;

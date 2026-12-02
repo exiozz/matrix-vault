@@ -278,6 +278,22 @@
     </footer>
   </dialog>
 
+  <dialog id="arch-view" class="preview arch-view" aria-labelledby="av-title">
+    <header class="pv-head">
+      <h3 id="av-title"></h3>
+      <button id="av-close" class="icon" aria-label="Fermer l'archive" title="Fermer (Échap)">×</button>
+    </header>
+    <div id="av-meta" class="pv-meta"></div>
+    <iframe id="av-frame" sandbox="" referrerpolicy="no-referrer" title="Page archivée"></iframe>
+    <footer class="pv-foot">
+      <code id="av-key"></code>
+      <button id="av-copy" class="btn small">copier la clé</button>
+      <span class="pv-spacer"></span>
+      <a id="av-orig" class="btn small" target="_blank" rel="noopener noreferrer">site d'origine ↗</a>
+      <button id="av-dl" class="btn small">télécharger (.html)</button>
+    </footer>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="dv-tip" class="dv-tip" role="tooltip" hidden></div>
 
