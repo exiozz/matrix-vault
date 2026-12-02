@@ -2,7 +2,7 @@
 
 Coffre de fichiers perso gratuit et **chiffré de bout en bout**. On y entre avec deux clés :
 
-1. un **code de 30 symboles** (majuscules, minuscules, chiffres, symboles) qui change toutes les 30 min, envoyé en MP par le bot Discord (intégré au Worker) ;
+1. un **code de 30 symboles** (majuscules, minuscules, chiffres, symboles) qui change toutes les 30 min, envoyé en MP par ton bot Discord ;
 2. ta **phrase secrète**, qui chiffre tout dans le navigateur. Elle n'est jamais envoyée ni stockée.
 
 GitHub, le Worker et le bot ne voient que des octets aléatoires : contenu, **noms, types, tags et taille réelle** sont chiffrés. Onglet OSINT intégré (12 outils + annuaire de 109 outils légaux).
@@ -10,7 +10,8 @@ GitHub, le Worker et le bot ne voient que des octets aléatoires : contenu, **no
 ```
 docs/      site (GitHub Pages)          → https://exiozz.github.io/matrix-vault/
            crypto.js = chiffrement (AES-256-GCM, PBKDF2) · search.js = recherche/tri
-worker/    Cloudflare Worker (gratuit)  → API, bot Discord (discord.js), relais du chat (chat.js)
+worker/    Cloudflare Worker (gratuit)  → API, relais du chat (chat.js)
+bot/       bot Discord en Python (discord.py), pour ton hébergeur
 stockage   Releases du repo privé exiozz/vault-data (1 release = 1 fichier chiffré, en morceaux de 95 Mo)
 ```
 
@@ -65,11 +66,11 @@ Après le code, la session dure 1 h et se prolonge toute seule tant que le site 
 | `date:2026-11` · `date:7d` · `after:2026-01-01` · `before:3m` | dates absolues ou relatives |
 | `sort:type,size-desc` | tri multi-clés : date, name, size, type, ext + `-asc`/`-desc` |
 
-## Bot Discord (intégré au Worker)
+## Bot Discord (`bot/`, Python, chez ton hébergeur)
 
-Plus d'hébergeur : le bot tourne dans le Worker Cloudflare, gratuitement.
-- Toutes les 30 min (Cron Trigger), il t'envoie le nouveau code en MP et supprime l'ancien MP.
-- Les commandes slash arrivent en HTTP sur `/api/discord` (signature Ed25519 vérifiée). Les réponses ne sont visibles que par toi, et tout autre compte que `OWNER_IDS` est refusé.
+- À chaque heure pile et demi-heure, il t'envoie le nouveau code en MP et supprime l'ancien.
+- Les réponses ne sont visibles que par toi, et tout autre compte que `OWNER_IDS` est refusé.
+- Il connaît seulement `SEED` (la même que le Worker) : il calcule le même code et signe ses appels admin. `python bot/test_lib.py` vérifie qu'il donne les mêmes codes que le Worker.
 
 | commande | effet |
 |---|---|
@@ -80,6 +81,10 @@ Plus d'hébergeur : le bot tourne dans le Worker Cloudflare, gratuitement.
 
 Le bot n'a pas la phrase secrète, donc il ne peut pas lire les noms. La recherche, l'aperçu, le renommage et les tags se font sur le site.
 
+Variables : `DISCORD_TOKEN`, `SEED`, `WORKER_URL`, `OWNER_IDS`, `SITE_URL` (dans `bot/.env` ou dans le panneau de l'hébergeur). Démarrage : `pip install -r bot/requirements.txt` puis `python bot/bot.py`.
+
+*Variante sans hébergeur :* `worker/src/discord.js` fait la même chose dans le Worker (commandes HTTP + Cron Trigger), activée seulement si les secrets `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID` et `OWNER_IDS` sont posés sur le Worker. N'utilise jamais les deux en même temps.
+
 ## Mise en place
 
 1. **Token GitHub** : https://github.com/settings/personal-access-tokens/new → *Only select repositories* : `vault-data` → *Contents : Read and write*.
@@ -88,14 +93,14 @@ Le bot n'a pas la phrase secrète, donc il ne peut pas lire les noms. La recherc
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\setup.ps1
    ```
-   Déploie le Worker (site + bot + chat), enregistre les secrets, relie les commandes slash au Worker et met à jour `docs/config.js`.
-4. **Inviter le bot** sur un serveur où tu es (pour qu'il puisse t'envoyer des MP). Le lien s'affiche à la fin du script.
-5. Si tu avais l'**ancien bot Python** chez un hébergeur, **arrête-le** : il enverrait encore les anciens codes.
+   Déploie le Worker (site + chat), enregistre ses secrets, met à jour `docs/config.js` et crée `bot/.env`.
+4. **Hébergeur** : importe le repo, mets les 5 variables affichées par le script, démarre `bot/bot.py` (Python 3.9+, `pip install -r bot/requirements.txt`).
+5. **Inviter le bot** sur un serveur où tu es (pour qu'il puisse t'envoyer des MP). Le lien s'affiche dans la console du bot au démarrage.
 
 Changer `SEED` invalide tous les codes, sessions et liens d'invitation. Ça ne touche pas aux fichiers : ils dépendent seulement de ta phrase secrète.
 
 ### Mise à jour depuis l'ancienne version
 
-1. Lance `setup.ps1` (étape 3). Il redéploie le Worker et installe le bot dedans.
-2. Arrête l'ancien bot Python.
+1. Lance `setup.ps1` (étape 3).
+2. Remplace l'ancien bot chez ton hébergeur par `bot/` (nouvelle SEED et nouvelles variables).
 3. Ouvre le site, colle le MP du bot, choisis ta phrase secrète, puis clique **tout chiffrer** pour les anciens fichiers.
