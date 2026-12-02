@@ -28,23 +28,34 @@ MARK = "🔑"  # repère des MP de code (pour retrouver et supprimer l'ancien)
 
 
 def load_env():
-    f = Path(__file__).with_name(".env")
-    if f.exists():
-        for line in f.read_text(encoding="utf-8").splitlines():
+    """Lit .env (ou env.txt) à côté de bot.py. Une variable vide dans le panneau de l'hébergeur
+    ne doit pas masquer la valeur du fichier."""
+    here = Path(__file__).resolve().parent
+    for name in (".env", "env.txt"):
+        f = here / name
+        if not f.exists():
+            continue
+        for line in f.read_text(encoding="utf-8-sig").splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
                 k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip())
+                k, v = k.strip(), v.strip().strip('"').strip("'")
+                if v and not os.environ.get(k, "").strip():
+                    os.environ[k] = v
 
 
 load_env()
-TOKEN = os.environ.get("DISCORD_TOKEN", "")
-SEED = os.environ.get("SEED", "")
-WORKER = os.environ.get("WORKER_URL", "").rstrip("/")
-SITE = os.environ.get("SITE_URL", "")
+TOKEN = os.environ.get("DISCORD_TOKEN", "").strip()
+SEED = os.environ.get("SEED", "").strip()
+WORKER = os.environ.get("WORKER_URL", "").strip().rstrip("/")
+SITE = os.environ.get("SITE_URL", "").strip()
 OWNERS = {int(x) for x in os.environ.get("OWNER_IDS", "").replace(" ", "").split(",") if x}
 missing = [k for k, v in {"DISCORD_TOKEN": TOKEN, "SEED": SEED, "WORKER_URL": WORKER, "OWNER_IDS": OWNERS}.items() if not v]
 if missing:
-    raise SystemExit(f"Variables manquantes : {', '.join(missing)} (voir l'en-tête de bot.py)")
+    raise SystemExit(
+        f"Variables manquantes : {', '.join(missing)}.\n"
+        "Mets-les dans le panneau de l'hébergeur (onglet Startup / Variables), ou dans un fichier .env ou env.txt "
+        "à côté de bot.py, une par ligne : NOM=valeur"
+    )
 
 
 def code_message(code: str, left: int) -> str:
