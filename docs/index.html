@@ -226,6 +226,7 @@
         <button role="tab" id="tab-btn-fiches" aria-controls="tab-fiches" aria-selected="false" data-tab="fiches"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><circle cx="9.5" cy="10" r="2.2"/><path d="M6.5 16c.7-1.6 1.7-2.4 3-2.4s2.3.8 3 2.4M14 9h3.5M14 12.5h3.5"/></svg><span>Fiches</span></button>
         <button role="tab" id="tab-btn-files" aria-controls="tab-files" aria-selected="false" data-tab="files"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Fichiers</span></button>
         <button role="tab" id="tab-btn-osint" aria-controls="tab-osint" aria-selected="false" data-tab="osint"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><span>OSINT</span></button>
+        <button role="tab" id="tab-btn-data" aria-controls="tab-data" aria-selected="false" data-tab="data"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Data</span></button>
         <button role="tab" id="tab-btn-apps" aria-controls="tab-apps" aria-selected="false" data-tab="apps"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/></svg><span>Applications</span></button>
         <button role="tab" id="tab-btn-account" aria-controls="tab-account" aria-selected="false" data-tab="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg><span>Mon compte</span></button>
       </nav>
@@ -380,6 +381,51 @@
       <div id="directory" class="directory"></div>
     </main>
 
+    <!-- DATA -->
+    <main id="tab-data" role="tabpanel" aria-labelledby="tab-btn-data" hidden>
+      <div class="seg data-seg" role="tablist" aria-label="Data">
+        <button data-dview="stats" aria-selected="true">Mes statistiques</button>
+        <button data-dview="breaches" aria-selected="false">Fuites connues</button>
+        <button data-dview="pwd" aria-selected="false">Mot de passe compromis ?</button>
+      </div>
+
+      <section id="dv-stats" class="dv">
+        <div class="dv-tiles" id="dv-tiles"></div>
+        <div class="dv-grid">
+          <article class="dv-card"><h3>Espace par type de fichier</h3><p class="dv-sub">octets stockés, tes fichiers visibles</p><div id="ch-space" class="hbars"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-space"></div></details></article>
+          <article class="dv-card"><h3>Fiches par type</h3><p class="dv-sub">nombre de fiches</p><div id="ch-fiches" class="hbars"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-fiches"></div></details></article>
+          <article class="dv-card dv-wide"><h3>Ajouts par mois</h3><p class="dv-sub">fichiers et fiches ajoutés, 12 derniers mois</p><div id="ch-months" class="cols"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-months"></div></details></article>
+          <article class="dv-card"><h3>Liens entre fiches</h3><p class="dv-sub">les fiches les plus connectées</p><div id="ch-links" class="hbars"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-links"></div></details></article>
+          <article class="dv-card"><h3>Tags les plus utilisés</h3><p class="dv-sub">fichiers et fiches confondus</p><div id="ch-tags" class="hbars"></div><details class="dv-table"><summary>voir le tableau</summary><div id="tb-tags"></div></details></article>
+        </div>
+      </section>
+
+      <section id="dv-breaches" class="dv" hidden>
+        <p class="section-lead">Le catalogue public des fuites de données connues (source : Have I Been Pwned) : quel site, quand, combien de comptes, quels types de données. <b>Aucune donnée personnelle n'y figure.</b> Pratique pour savoir si un service que toi ou ta structure utilisez a été touché.</p>
+        <div class="dv-tiles" id="br-tiles"></div>
+        <div class="fiches-bar">
+          <div class="searchbox"><span aria-hidden="true">⌕</span><input id="br-q" type="search" placeholder="nom du service ou domaine (ex : linkedin.com)" aria-label="Chercher une fuite" spellcheck="false"></div>
+          <select id="br-sort" aria-label="Trier"><option value="date">plus récentes</option><option value="count">plus grosses</option><option value="name">nom</option></select>
+          <label class="remember"><input type="checkbox" id="br-clean" checked> masquer les listes de spam et fuites non vérifiées</label>
+        </div>
+        <article class="dv-card dv-wide"><h3>Fuites par année</h3><p class="dv-sub">nombre de fuites selon l'année où elles ont eu lieu (filtre de recherche appliqué)</p><div id="ch-years" class="cols"></div></article>
+        <p id="br-info" class="info"></p>
+        <div id="br-list" class="br-list"></div>
+      </section>
+
+      <section id="dv-pwd" class="dv" hidden>
+        <article class="dv-card pwd-card">
+          <h3>Ce mot de passe a-t-il déjà fuité ?</h3>
+          <p class="muted">Vérification Pwned Passwords. Ton mot de passe <b>ne quitte jamais ce navigateur</b> : il est haché ici (SHA-1), et seuls les 5 premiers caractères de l'empreinte sont envoyés. La réponse contient des centaines d'empreintes ; la comparaison se fait ici.</p>
+          <form id="pwd-form" class="pwd-form" autocomplete="off">
+            <input id="pwd-in" type="password" placeholder="mot de passe à vérifier" aria-label="Mot de passe à vérifier" autocomplete="off">
+            <button class="btn primary">Vérifier</button>
+          </form>
+          <div id="pwd-out" class="pwd-out" aria-live="polite"></div>
+        </article>
+      </section>
+    </main>
+
     <!-- APPLICATIONS -->
     <main id="tab-apps" role="tabpanel" aria-labelledby="tab-btn-apps" hidden>
       <p class="section-lead">Les autres outils de l'équipe, utilisables directement d'ici.</p>
@@ -415,6 +461,7 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
+  <div id="dv-tip" class="dv-tip" role="tooltip" hidden></div>
 
   <script src="config.js"></script>
   <script type="module" src="app.js"></script>

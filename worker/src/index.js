@@ -38,6 +38,27 @@ async function offers(env) {
   return { tiers: TIERS, durations: Object.keys(DURATIONS).map((k) => ({ key: k, label: DUR_LABELS[k] })), ...(await accounts(env).getShop()) };
 }
 
+/**
+ * Catalogue public des fuites connues (Have I Been Pwned) : nom, date, ampleur, types de données exposées.
+ * Aucune donnée de personne : seulement la description de chaque fuite. Mis en cache 12 h.
+ */
+async function breaches(env, ctx) {
+  const src = env.HIBP_API || 'https://haveibeenpwned.com/api/v3';
+  const cache = caches.default, key = new Request('https://axhub.cache/breaches-v1');
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  const r = await fetch(`${src}/breaches`, { headers: { 'User-Agent': 'AXHUB-breach-catalogue', Accept: 'application/json' } });
+  if (!r.ok) throw new HttpError(502, `Catalogue des fuites indisponible (${r.status})`);
+  const strip = (h) => String(h || '').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#39;/g, "'").slice(0, 600);
+  const list = (await r.json()).map((b) => ({
+    name: b.Name, title: b.Title, domain: b.Domain || '', date: b.BreachDate, added: b.AddedDate, count: b.PwnCount,
+    classes: b.DataClasses || [], verified: !!b.IsVerified, spam: !!b.IsSpamList, fabricated: !!b.IsFabricated, desc: strip(b.Description),
+  }));
+  const res = new Response(JSON.stringify(list), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=43200' } });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
 /** Description du compte connecté (pour le site). */
 async function me(env, who) {
   const base = { uid: who.uid, owner: who.owner, chatKey: await chatKey(env) };
@@ -146,6 +167,7 @@ async function route(request, env, ctx) {
     return json(res);
   }
   if (m === 'POST' && p === '/api/chat/rooms') return json(await makeRoom(env));
+  if (m === 'GET' && p === '/api/data/breaches') return breaches(env, ctx);
   if (m === 'GET' && p === '/api/vault') {
     if (!who.owner) throw new HttpError(403, 'Réservé aux owners');
     return json(await getVault(env));

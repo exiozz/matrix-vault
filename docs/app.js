@@ -491,7 +491,7 @@ function drawMe() {
 }
 
 // ---------- onglets ----------
-const TABS = { home: 'Accueil', fiches: 'Fiches', files: 'Fichiers', osint: 'OSINT', apps: 'Applications', account: 'Mon compte' };
+const TABS = { home: 'Accueil', fiches: 'Fiches', files: 'Fichiers', osint: 'OSINT', data: 'Data', apps: 'Applications', account: 'Mon compte' };
 function setTab(name) {
   if (!TABS[name]) name = 'home';
   if (name !== 'fiches' && fdirty && !$('#tab-fiches').hidden && !confirm('La fiche ouverte a des modifications non enregistrées. Quitter quand même ?')) return;
@@ -501,6 +501,7 @@ function setTab(name) {
   document.querySelector('.kpis').hidden = !['home', 'files'].includes(name);
   if (name === 'osint') { initOsint(); drawOsintUsage(); }
   if (name === 'apps') drawApps();
+  if (name === 'data') setDView(dview);
   if (name === 'fiches') { drawFicheList(); drawFicheEditor(); if (fview === 'map') drawMap(); }
   if (name === 'home') { drawRecent(); setTimeout(() => $('#omni').focus(), 0); }
   if (name === 'account') drawAccount();
@@ -1239,6 +1240,7 @@ async function loadFiches() {
   fiches = [...byUid.values()].sort((a, b) => (b.data.updated || 0) - (a.data.updated || 0));
   for (const id of ficheCache.keys()) if (!files.some((x) => x.id === id)) ficheCache.delete(id);
   drawFicheList(); drawRecent();
+  if (!$('#tab-data').hidden && dview === 'stats') drawStats();
   if (fview === 'map' && !$('#tab-fiches').hidden) drawMap();
   $('#mod-fiches').textContent = `${fiches.length} fiche${fiches.length > 1 ? 's' : ''} · carte des liens`;
 }
@@ -1650,6 +1652,163 @@ function drawRecent() {
   $('#recent-files').innerHTML = fl.slice(0, 5).map(resFile).join('') || '<p class="muted">Pas encore de fichier.</p>';
   $('#mod-files').textContent = `${fl.length} fichier${fl.length > 1 ? 's' : ''} chiffré${fl.length > 1 ? 's' : ''}`;
 }
+
+// ---------- data ----------
+// Graphiques en HTML (barres fines, extrémité arrondie, une seule série = une seule couleur, pas de légende),
+// infobulle au survol, et un tableau pour chaque graphique.
+let dview = 'stats';
+const tip = $('#dv-tip');
+document.addEventListener('pointermove', (e) => {
+  const t = e.target.closest?.('[data-tip]');
+  if (!t) { tip.hidden = true; return; }
+  tip.textContent = t.dataset.tip; tip.hidden = false;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = `${Math.min(innerWidth - w - 8, e.clientX + 14)}px`;
+  tip.style.top = `${Math.max(8, e.clientY - h - 12)}px`;
+}, { passive: true });
+
+function hbars(el, rows, fmt = (v) => String(v), empty = 'Rien à afficher pour l\'instant.') {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  el.innerHTML = rows.length ? rows.map((r) => `
+    <div class="hb" data-tip="${esc(`${r.label} : ${fmt(r.value)}`)}">
+      <span class="hb-l">${esc(r.label)}</span>
+      <span class="hb-track"><i style="width:${Math.max(1.5, (r.value / max) * 100).toFixed(1)}%"></i></span>
+      <span class="hb-v">${esc(fmt(r.value))}</span>
+    </div>`).join('') : `<p class="muted">${empty}</p>`;
+}
+function cols(el, rows, fmt = (v) => String(v)) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  const peak = rows.reduce((a, r, i) => (r.value > rows[a].value ? i : a), 0);
+  // 85 % de la hauteur au maximum : la valeur du pic s'affiche au-dessus de sa barre
+  el.innerHTML = `<div class="cols-plot">${rows.map((r, i) => {
+    const h = r.value ? Math.max(2, (r.value / max) * 85) : 0;
+    return `<div class="col" data-tip="${esc(`${r.label} : ${fmt(r.value)}`)}">
+      ${i === peak && r.value ? `<span class="col-v" style="bottom:calc(${h.toFixed(1)}% + 6px)">${esc(fmt(r.value))}</span>` : ''}
+      <i style="height:${h.toFixed(1)}%"></i>
+    </div>`;
+  }).join('')}</div>
+    <div class="cols-x">${rows.map((r, i) => `<span>${i % Math.ceil(rows.length / 12) === 0 ? esc(r.short || r.label) : ''}</span>`).join('')}</div>`;
+}
+const table = (el, head, rows) => { el.innerHTML = `<table class="tbl"><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`; };
+const tiles = (el, items) => { el.innerHTML = items.map(([l, v, s]) => `<div class="kpi"><span class="kpi-l">${esc(l)}</span><b>${esc(v)}</b><span class="kpi-s">${esc(s || '')}</span></div>`).join(''); };
+const nf = (n) => n.toLocaleString('fr-FR');
+const compact = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} Md` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M` : n >= 1e3 ? `${Math.round(n / 1e3)} k` : String(n));
+
+function setDView(v) {
+  dview = v;
+  for (const b of document.querySelectorAll('[data-dview]')) b.setAttribute('aria-selected', String(b.dataset.dview === v));
+  for (const k of ['stats', 'breaches', 'pwd']) $(`#dv-${k}`).hidden = k !== v;
+  if (v === 'stats') drawStats();
+  if (v === 'breaches') loadBreaches();
+  if (v === 'pwd') setTimeout(() => $('#pwd-in').focus(), 0);
+}
+document.querySelectorAll('[data-dview]').forEach((b) => b.addEventListener('click', () => setDView(b.dataset.dview)));
+
+function drawStats() {
+  const pf = files.filter((x) => !isFiche(x) && !x.broken);
+  const mine = pf.filter((x) => x.mine);
+  tiles($('#dv-tiles'), [
+    ['Fichiers visibles', nf(pf.length), `${formatSize(pf.reduce((a, x) => a + x.size, 0))}`],
+    ['Fiches', nf(fiches.length), `${fiches.filter((f) => f.own).length} à toi`],
+    ['Liens entre fiches', nf(fiches.reduce((a, f) => a + (f.data.links || []).length, 0)), 'sur la carte'],
+    ['Publiés par toi', nf(mine.filter((x) => x.pub).length + fiches.filter((f) => f.own && f.pub).length), 'fichiers + fiches'],
+  ]);
+  // espace par catégorie
+  const byCat = {};
+  for (const x of pf) { const c = CATEGORIES[categoryOf(x)].label; byCat[c] = (byCat[c] || 0) + x.size; }
+  const space = Object.entries(byCat).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  hbars($('#ch-space'), space, formatSize, 'Aucun fichier pour l\'instant.');
+  table($('#tb-space'), ['Type', 'Espace', 'Fichiers'], space.map((r) => [r.label, formatSize(r.value), String(pf.filter((x) => CATEGORIES[categoryOf(x)].label === r.label).length)]));
+  // fiches par type
+  const byT = {};
+  for (const f of fiches) { const l = ftype(f.data.type).label; byT[l] = (byT[l] || 0) + 1; }
+  const ft = Object.entries(byT).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  hbars($('#ch-fiches'), ft, nf, 'Aucune fiche pour l\'instant.');
+  table($('#tb-fiches'), ['Type', 'Fiches'], ft.map((r) => [r.label, String(r.value)]));
+  // ajouts par mois (12 mois glissants)
+  const now = new Date(), months = [];
+  for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push({ key: `${d.getFullYear()}-${d.getMonth()}`, label: d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }), short: d.toLocaleDateString('fr-FR', { month: 'short' }), value: 0 }); }
+  const bump = (t) => { const d = new Date(t); const m = months.find((x) => x.key === `${d.getFullYear()}-${d.getMonth()}`); if (m) m.value++; };
+  for (const x of pf) bump(x.created);
+  for (const f of fiches) bump(f.data.created || f.created);
+  cols($('#ch-months'), months, (v) => `${v} ajout${v > 1 ? 's' : ''}`);
+  table($('#tb-months'), ['Mois', 'Ajouts'], months.map((m) => [m.label, String(m.value)]));
+  // fiches les plus connectées (liens sortants + entrants)
+  const deg = new Map(fiches.map((f) => [f.uid, 0]));
+  for (const f of fiches) for (const l of f.data.links || []) { deg.set(f.uid, (deg.get(f.uid) || 0) + 1); if (deg.has(l.to)) deg.set(l.to, deg.get(l.to) + 1); }
+  const lk = fiches.map((f) => ({ label: f.data.title || 'Sans titre', value: deg.get(f.uid) || 0 })).filter((r) => r.value).sort((a, b) => b.value - a.value).slice(0, 8);
+  hbars($('#ch-links'), lk, (v) => `${v} lien${v > 1 ? 's' : ''}`, 'Aucun lien entre fiches pour l\'instant.');
+  table($('#tb-links'), ['Fiche', 'Liens'], lk.map((r) => [r.label, String(r.value)]));
+  // tags
+  const tg = {};
+  for (const x of pf) for (const t of x.tags || []) tg[t] = (tg[t] || 0) + 1;
+  for (const f of fiches) for (const t of f.data.tags || []) tg[t] = (tg[t] || 0) + 1;
+  const tags = Object.entries(tg).map(([label, value]) => ({ label: `#${label}`, value })).sort((a, b) => b.value - a.value).slice(0, 8);
+  hbars($('#ch-tags'), tags, nf, 'Aucun tag pour l\'instant.');
+  table($('#tb-tags'), ['Tag', 'Utilisations'], tags.map((r) => [r.label, String(r.value)]));
+}
+
+// ---------- fuites connues (catalogue public) ----------
+let breachesData = null, breachesLoading = null;
+async function loadBreaches() {
+  if (breachesData) return drawBreaches();
+  $('#br-list').innerHTML = '<p class="muted blink">&gt; chargement du catalogue…</p>';
+  breachesLoading ||= api('/api/data/breaches').then((d) => { breachesData = d; }).catch((err) => { $('#br-list').innerHTML = `<p class="err">&gt; ${esc(err.message)}</p>`; }).finally(() => { breachesLoading = null; });
+  await breachesLoading;
+  if (breachesData) drawBreaches();
+}
+const DC_FR = { 'Email addresses': 'emails', Passwords: 'mots de passe', Usernames: 'pseudos', Names: 'noms', 'Phone numbers': 'téléphones', 'IP addresses': 'adresses IP', 'Physical addresses': 'adresses postales', 'Dates of birth': 'dates de naissance', Genders: 'genres', 'Geographic locations': 'localisations', 'Credit cards': 'cartes bancaires', 'Social media profiles': 'profils sociaux', 'Job titles': 'postes', Employers: 'employeurs', 'Website activity': 'activité sur le site', 'Password hints': 'indices de mot de passe', 'Security questions and answers': 'questions de sécurité', 'Device information': 'appareils', 'Purchases': 'achats', 'Partial credit card data': 'cartes bancaires (partiel)', 'Bank account numbers': 'comptes bancaires', 'Government issued IDs': 'pièces d\'identité' };
+const dc = (c) => DC_FR[c] || c.toLowerCase();
+function drawBreaches() {
+  const q = norm($('#br-q').value.trim()), clean = $('#br-clean').checked, sort = $('#br-sort').value;
+  let list = breachesData.filter((b) => (!clean || (b.verified && !b.spam && !b.fabricated)) && (!q || norm(`${b.title} ${b.name} ${b.domain}`).includes(q)));
+  list.sort(sort === 'count' ? (a, b) => b.count - a.count : sort === 'name' ? (a, b) => a.title.localeCompare(b.title) : (a, b) => b.date.localeCompare(a.date));
+  const total = list.reduce((a, b) => a + b.count, 0);
+  const withPwd = list.filter((b) => b.classes.includes('Passwords')).length;
+  tiles($('#br-tiles'), [
+    ['Fuites', nf(list.length), q ? 'correspondant à la recherche' : 'dans le catalogue'],
+    ['Comptes touchés', compact(total), 'cumulés'],
+    ['Avec mots de passe', nf(withPwd), list.length ? `${Math.round((withPwd / list.length) * 100)} % des fuites` : ''],
+    ['Plus récente', list.length ? new Date([...list].sort((a, b) => b.date.localeCompare(a.date))[0].date).toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' }) : '—', 'date de la fuite'],
+  ]);
+  const yrs = {};
+  for (const b of list) { const y = b.date.slice(0, 4); yrs[y] = (yrs[y] || 0) + 1; }
+  const ys = Object.keys(yrs).sort();
+  const span = ys.length ? Array.from({ length: +ys.at(-1) - +ys[0] + 1 }, (_, i) => String(+ys[0] + i)) : [];
+  cols($('#ch-years'), span.map((y) => ({ label: y, short: `'${y.slice(2)}`, value: yrs[y] || 0 })), (v) => `${v} fuite${v > 1 ? 's' : ''}`);
+  $('#br-info').innerHTML = `<b>${nf(list.length)}</b> fuite${list.length > 1 ? 's' : ''}${list.length > 60 ? ' · 60 premières affichées, affine la recherche' : ''}`;
+  $('#br-list').innerHTML = list.slice(0, 60).map((b) => `
+    <article class="br">
+      <div class="br-head"><b>${esc(b.title)}</b>${b.domain ? `<code>${esc(b.domain)}</code>` : ''}<span class="br-count">${compact(b.count)} comptes</span></div>
+      <div class="br-meta">fuite du ${new Date(b.date).toLocaleDateString('fr-FR', { dateStyle: 'long' })}${b.verified ? ' · vérifiée' : ' · non vérifiée'}</div>
+      <p>${esc(b.desc)}</p>
+      <div class="br-classes">${b.classes.map((c) => `<span class="${c === 'Passwords' || /credit|bank|government/i.test(c) ? 'hot' : ''}">${esc(dc(c))}</span>`).join('')}</div>
+    </article>`).join('') || '<p class="empty">Aucune fuite connue ne correspond. Bonne nouvelle, si c\'était ton service.</p>';
+}
+let brT;
+$('#br-q').addEventListener('input', () => { clearTimeout(brT); brT = setTimeout(() => breachesData && drawBreaches(), 120); });
+$('#br-sort').addEventListener('change', () => breachesData && drawBreaches());
+$('#br-clean').addEventListener('change', () => breachesData && drawBreaches());
+
+// ---------- mot de passe compromis ? (k-anonymat) ----------
+$('#pwd-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pw = $('#pwd-in').value, out = $('#pwd-out');
+  if (!pw) return;
+  out.innerHTML = '<p class="muted blink">&gt; vérification…</p>';
+  try {
+    const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(pw)))].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const prefix = hex.slice(0, 5), suffix = hex.slice(5);
+    const r = await fetch(`${window.PWNED_API || 'https://api.pwnedpasswords.com'}/range/${prefix}`, { headers: { 'Add-Padding': 'true' } });
+    if (!r.ok) throw new Error(`Service indisponible (${r.status})`);
+    const line = (await r.text()).split('\n').find((l) => l.split(':')[0].trim() === suffix);
+    const n = line ? Number(line.split(':')[1]) : 0;
+    out.innerHTML = n
+      ? `<div class="pwd-bad"><b>⚠ Compromis</b><p>Ce mot de passe apparaît <b>${nf(n)} fois</b> dans des fuites connues. Ne l'utilise plus nulle part et change-le là où il sert.</p></div>`
+      : '<div class="pwd-ok"><b>✓ Introuvable dans les fuites connues</b><p>Bon signe, mais ce n\'est pas une garantie de solidité : préfère une phrase longue et unique par site.</p></div>';
+  } catch (err) { out.innerHTML = `<p class="err">&gt; ${esc(err.message)}</p>`; }
+  finally { $('#pwd-in').value = ''; }
+});
 
 // ---------- applications ----------
 // Les autres outils de l'équipe. « embed » : s'ouvre dans le site (sinon : nouvel onglet).
