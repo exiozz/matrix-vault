@@ -16,7 +16,7 @@ new_sqlite_classes = ["ChatRoom"]
 crons = ["0,30 * * * *"]
 
 [vars]
-GH_REPO = "exiozz/vault-data"
+GH_REPO = "ontopuhq/vault-data"
 ALLOWED_ORIGIN = "https://exiozz.github.io"
 SITE_URL = "https://exiozz.github.io/matrix-vault/"
 
