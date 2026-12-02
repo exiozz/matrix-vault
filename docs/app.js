@@ -3,6 +3,7 @@ import { DIRECTORY, TOOLS } from './osint.js';
 import { initChat } from './chat.js';
 import { ZipWriter, readZip } from './zip.js';
 import { APPS } from './apps.js';
+import { mountBrain } from './brain.js';
 import { b64url, decryptStream, encryptRange, importRoomKey as importKey, openFileKey, openMeta, sealMeta, storedSize, unb64url, unlockVault } from './crypto.js';
 
 const API = String(window.VAULT_API || '').replace(/\/+$/, '');
@@ -1324,8 +1325,10 @@ function openFiche(uid, data = null) {
   drawFicheEditor(); drawFicheList();
 }
 
+let fbrain = local.get('vault.brain', true), brainInst = null;
 function drawFicheEditor() {
   const box = $('#fiche-edit');
+  brainInst?.destroy(); brainInst = null;
   if (!fcur) {
     box.innerHTML = `<div class="fe-empty"><span>◆</span><h3>Choisis une fiche</h3><p class="muted">ou crée-en une nouvelle. Une fiche rassemble tout ce que tu sais sur une personne, une organisation, un pseudo, un domaine… et ses liens avec les autres fiches.</p><button class="btn small primary" data-fe="new">+ Nouvelle fiche</button></div>`;
     return;
@@ -1354,12 +1357,14 @@ function drawFicheEditor() {
         ${ro ? '<span class="fe-ro">lecture seule · publiée par un autre membre</span>' : `
         <button class="btn small primary" data-fe="save" ${fdirty ? '' : 'disabled'}>Enregistrer</button>
         ${meta ? `<button class="btn small" data-fe="pub" title="${meta.pub ? 'Rendre privée' : 'Publier : visible par tous les connectés'}">${meta.pub ? '🌐 publiée' : '🔒 privée'}</button>` : ''}`}
+        <button class="btn small${fbrain ? ' on' : ''}" data-fe="brain" aria-pressed="${fbrain}" title="Vue cerveau : la fiche en graphe interactif">◉ Cerveau</button>
         <button class="btn small" data-fe="search" title="Lancer la recherche centrale sur cette fiche">⌕ Rechercher</button>
         <button class="btn small" data-fe="export" title="Exporter (Markdown)">⇩</button>
         ${!ro && meta ? '<button class="btn small danger" data-fe="del" title="Supprimer la fiche">✕</button>' : ''}
       </div>
     </div>
     <div class="fe-types" role="radiogroup" aria-label="Type">${Object.entries(FTYPES).map(([k, t]) => `<button role="radio" aria-checked="${fcur.type === k}" data-ftype="${k}" style="--c:${t.color}" ${dis}>${t.glyph} ${t.label}</button>`).join('')}</div>
+    ${fbrain ? '<div class="brain" id="fe-brain"></div>' : ''}
     <div class="fe-grid">
       ${card(`Informations <span class="muted">${filled} renseigné${filled > 1 ? 's' : ''} · ✓ = confirmé, ? = à vérifier</span>`, `
         ${fcur.fields.map((f, i) => `<div class="fe-row fe-frow"><input data-fk="${i}" value="${esc(f.k)}" placeholder="champ" ${dis} aria-label="Nom du champ"><input data-fv="${i}" value="${esc(f.v)}" placeholder="—" ${dis} aria-label="${esc(f.k || 'valeur')}"><button class="conf c-${f.c || 'none'}" data-fconf="${i}" ${dis} title="${f.c === 'ok' ? 'confirmé' : f.c === 'doute' ? 'à vérifier' : 'fiabilité non indiquée'} (cliquer pour changer)">${f.c === 'ok' ? '✓' : f.c === 'doute' ? '?' : '·'}</button>${ro ? '' : `<button class="icon" data-fdel="${i}" aria-label="Retirer ce champ">×</button>`}</div>`).join('')}
@@ -1408,7 +1413,19 @@ function drawFicheEditor() {
     <datalist id="plat-list">${['Instagram', 'X / Twitter', 'Facebook', 'TikTok', 'LinkedIn', 'Snapchat', 'Discord', 'Telegram', 'Reddit', 'YouTube', 'GitHub', 'Twitch', 'Steam', 'WhatsApp', 'Signal'].map((p) => `<option value="${p}">`).join('')}</datalist>
     <datalist id="kin-list">${['mère', 'père', 'frère', 'sœur', 'fils', 'fille', 'conjoint(e)', 'compagnon / compagne', 'ex', 'grand-parent', 'oncle / tante', 'cousin(e)', 'ami(e)', 'meilleur(e) ami(e)', 'colocataire', 'collègue', 'supérieur', 'associé(e)', 'voisin(e)', 'connaissance'].map((p) => `<option value="${p}">`).join('')}</datalist>
     <datalist id="rel-list">${['alias de', 'collègue', 'employé de', 'dirigeant de', 'membre de', 'ami', 'famille', 'propriétaire de', 'utilise', 'contacté par'].map((p) => `<option value="${p}">`).join('')}</datalist>
-    <p class="fe-foot muted">${meta ? `créée le ${new Date(fcur.created).toLocaleDateString('fr-FR')} · modifiée le ${new Date(fcur.updated).toLocaleString('fr-FR')}` : 'nouvelle fiche, pas encore enregistrée'} · Ctrl+S pour enregistrer</p>`;
+    <p class="fe-foot muted" data-foot>${meta ? `créée le ${new Date(fcur.created).toLocaleDateString('fr-FR')} · modifiée le ${new Date(fcur.updated).toLocaleString('fr-FR')}` : 'nouvelle fiche, pas encore enregistrée'} · Ctrl+S pour enregistrer</p>`;
+  if (fbrain) {
+    brainInst = mountBrain($('#fe-brain'), fcur, {
+      fiches, files, ftype, initials, isArcKey,
+      onAction(n) {
+        if (n.act === 'copy') navigator.clipboard.writeText(n.value).then(() => toast(`Copié : ${n.value}`), () => toast(n.value));
+        else if (n.act === 'open') window.open(safeUrl(n.value), '_blank', 'noopener,noreferrer');
+        else if (n.act === 'fiche') openFiche(n.value);
+        else if (n.act === 'archive') openArchive(n.value).catch((err) => toast(err.message));
+        else if (n.act === 'file') openPreview(Number(n.value));
+      },
+    });
+  }
 }
 const safeUrl = (u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`);
 function backlinks() {
@@ -1502,6 +1519,7 @@ $('#fiche-edit').addEventListener('click', async (e) => {
       if (!to || fcur.links.some((l) => l.to === to)) return toast('Déjà liée');
       fcur.links.push({ to, rel }); markDirty(); return drawFicheEditor();
     }
+    case 'brain': fbrain = !fbrain; local.set('vault.brain', fbrain); return drawFicheEditor();
     case 'save': return saveFiche();
     case 'pub': return pubFiche();
     case 'del': return delFiche();
