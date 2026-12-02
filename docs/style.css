@@ -1157,3 +1157,20 @@ button.row-name:hover { text-shadow: none; }
 .eye { width: min(340px, 74vw); filter: drop-shadow(0 18px 40px rgba(0,0,0,.6)); }
 .eye.angry .e-lidband { fill: var(--fg); }
 .eye.angry .e-rim-low { stroke: var(--fg); stroke-opacity: .8; }
+
+/* export / import des fiches */
+.transfer { margin-top: 16px; padding: 22px; border-radius: 18px; background: var(--card); border: 1px solid var(--card-b); }
+.transfer h3 { margin: 0 0 6px; font-size: 16px; }
+.transfer > .tr-head .muted { margin: 0 0 18px; max-width: 760px; font-size: 13px; }
+.tr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.tr-col { display: flex; flex-direction: column; gap: 10px; }
+.tr-col h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--fg-dim); }
+.tr-col .btn { align-self: flex-start; }
+.tr-col textarea { font: 12px/1.5 var(--mono); word-break: break-all; min-height: 120px; }
+.tr-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tr-warn { margin: 0; font-size: 12px; color: #ffcf8a; }
+@media (max-width: 800px) { .tr-grid { grid-template-columns: 1fr; } }
+.zip-pick { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--card-h); cursor: pointer; font-size: 13px; color: var(--fg-dim); }
+.zip-pick:hover { border-color: rgba(255,255,255,.35); color: #fff; }
+.zip-pick input { display: none; }
+.zip-prog { margin-top: 16px; font-size: 12px; }

@@ -6,7 +6,8 @@ Une fois connecté :
 - **Accueil** : une barre de recherche qui reconnaît le type (email, domaine, IP, URL, téléphone, pseudo, nom), cherche dans les fiches et les fichiers, et prépare les outils OSINT adaptés (déjà remplis, à lancer un par un ou tous).
 - **Fiches** : un dossier par personne, organisation, pseudo, email, téléphone, domaine, lieu… avec champs, notes, sources, tags et liens entre fiches ; **carte des liens** interactive (glisser, zoomer, cliquer) ; export Markdown. Chaque fiche est un petit fichier chiffré : privée par défaut, publiable (lecture seule pour les autres), comptée dans l'espace.
 - **Data** : graphiques sur tes fichiers et fiches (espace par type, ajouts par mois, fiches les plus liées, tags) ; **catalogue public des fuites connues** (Have I Been Pwned : service, date, ampleur, types de données exposées, sans aucune donnée personnelle), mis en cache 12 h par le Worker ; **mot de passe compromis ?** (Pwned Passwords, k-anonymat : seuls 5 caractères de l'empreinte SHA-1 quittent le navigateur).
-- **Fichiers**, **OSINT**, **Applications** (Obscura, SecuCrypt, ouvrables dans le site), **Mon compte**.
+- **Fichiers**, **OSINT**, **Applications** (Obscura, SecuCrypt, ouvrables dans le site).
+- **Mon compte** : niveau, fin du pass, espace ; **clé d'export** (toutes tes fiches, privées comprises, dans une clé chiffrée à coller dans un autre navigateur ou compte) ; **sauvegarde complète .zip** (fichiers déchiffrés + fiches + index des tags, dates et publications), réimportable ici ou ailleurs — un .zip quelconque s'importe aussi (`docs/zip.js`, sans bibliothèque).
 
 - **Pass** : 30 symboles (majuscules, minuscules, chiffres, symboles). Le même sert à se connecter au site et au bot (`/connexion`).
 - **Niveaux** : Basique, Pro, Ultime. Durées : 1 jour, 1 semaine, 1 mois, à vie.

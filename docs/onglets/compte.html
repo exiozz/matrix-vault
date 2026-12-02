@@ -1,4 +1,55 @@
 <!-- Onglet « compte » : chargé par boot.js dans index.html. Garder les id (utilisés par app.js). -->
 <main id="tab-account" role="tabpanel" aria-labelledby="tab-btn-account" hidden>
   <div class="account" id="account"></div>
+
+  <section class="transfer" aria-labelledby="tr-title">
+    <div class="tr-head">
+      <div>
+        <h3 id="tr-title">Exporter / importer mes fiches</h3>
+        <p class="muted">La clé d'export contient <b>toutes tes fiches</b>, privées comprises (compressées et chiffrées). Colle-la dans un autre navigateur ou un autre compte pour les y recréer, avec leurs liens. Les fichiers ne sont pas inclus : trop lourds pour une clé.</p>
+      </div>
+    </div>
+    <div class="tr-grid">
+      <div class="tr-col">
+        <h4>Exporter</h4>
+        <button id="tr-make" class="btn primary">Générer ma clé d'export</button>
+        <textarea id="tr-key" rows="6" readonly placeholder="ta clé apparaîtra ici" aria-label="Clé d'export" hidden></textarea>
+        <div class="tr-actions" id="tr-key-actions" hidden>
+          <button id="tr-copy" class="btn small">Copier la clé</button>
+          <button id="tr-save" class="btn small">Télécharger (.txt)</button>
+          <span id="tr-size" class="muted"></span>
+        </div>
+        <p class="tr-warn">⚠ Cette clé donne accès au contenu de tes fiches : ne la partage qu'avec toi-même.</p>
+      </div>
+      <div class="tr-col">
+        <h4>Importer</h4>
+        <textarea id="tr-in" rows="6" placeholder="colle ici une clé d'export (AXH1.…)" aria-label="Clé à importer" spellcheck="false"></textarea>
+        <button id="tr-import" class="btn">Importer les fiches</button>
+        <p id="tr-out" class="msg" role="status"></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="transfer" aria-labelledby="zip-title">
+    <div class="tr-head">
+      <div>
+        <h3 id="zip-title">Sauvegarde complète (.zip)</h3>
+        <p class="muted">Un .zip avec <b>tous tes fichiers</b> (déchiffrés, avec leurs vrais noms) et <b>toutes tes fiches</b>, plus un index (tags, dates, publication). Réimporte-le ici, sur un autre navigateur ou un autre compte : tout est recréé et rechiffré. Un .zip quelconque marche aussi, ses fichiers sont simplement ajoutés.</p>
+      </div>
+    </div>
+    <div class="tr-grid">
+      <div class="tr-col">
+        <h4>Exporter</h4>
+        <button id="zip-make" class="btn primary">Tout exporter en .zip</button>
+        <p class="tr-warn">⚠ Le .zip contient tes fichiers en clair : garde-le en lieu sûr.</p>
+      </div>
+      <div class="tr-col">
+        <h4>Importer</h4>
+        <label class="zip-pick"><input id="zip-file" type="file" accept=".zip,application/zip"><span id="zip-name">choisir un fichier .zip</span></label>
+        <button id="zip-import" class="btn" disabled>Importer le .zip</button>
+      </div>
+    </div>
+    <div class="zip-prog" id="zip-prog" hidden><div class="job-top"><span id="zip-step"></span><span id="zip-pct" class="job-pct"></span></div><div class="job-bar"><i id="zip-bar"></i></div></div>
+    <p id="zip-out" class="msg" role="status"></p>
+  </section>
 </main>

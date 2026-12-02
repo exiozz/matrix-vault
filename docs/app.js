@@ -1,7 +1,8 @@
 import { CATEGORIES, HELP, SORTS, categoryOf, cleanTags, extOf, formatSize, norm, runQuery } from './search.js';
 import { DIRECTORY, TOOLS } from './osint.js';
 import { initChat } from './chat.js';
-import { decryptStream, encryptRange, importRoomKey as importKey, openFileKey, openMeta, sealMeta, storedSize, unlockVault } from './crypto.js';
+import { ZipWriter, readZip } from './zip.js';
+import { b64url, decryptStream, encryptRange, importRoomKey as importKey, openFileKey, openMeta, sealMeta, storedSize, unb64url, unlockVault } from './crypto.js';
 
 const API = String(window.VAULT_API || '').replace(/\/+$/, '');
 const WINDOW = 30 * 60; // doit matcher le Worker
@@ -575,6 +576,12 @@ async function loadFiles(force = false) {
   if (!force && json === rawJson) return false;
   const next = await decryptList(raw);
   if (!session) return false; // déconnecté pendant le déchiffrement
+  // publication en attente de confirmation par GitHub : on garde la valeur choisie (60 s max)
+  for (const x of next) {
+    const p = pendingPub.get(x.id);
+    if (!p) continue;
+    if (x.pub === p.pub || Date.now() > p.until) pendingPub.delete(x.id); else x.pub = p.pub;
+  }
   rawJson = json; files = next;
   return true;
 }
@@ -720,11 +727,13 @@ $('#list').addEventListener('click', async (e) => {
       case 'open': openPreview(x.id); break;
       case 'dl': download(x); break;
       case 'link': await copyLink(x); break;
-      case 'pub':
-        await api(`/api/files/${x.id}`, { method: 'PATCH', body: JSON.stringify({ pub: !x.pub }) });
-        toast(x.pub ? 'Fichier redevenu privé' : 'Publié : visible par tous les connectés');
-        await refresh();
+      case 'pub': {
+        const next = !x.pub;
+        await api(`/api/files/${x.id}`, { method: 'PATCH', body: JSON.stringify({ pub: next }) });
+        toast(next ? 'Publié : visible par tous les connectés' : 'Fichier redevenu privé');
+        setPubLocal(x.id, next);
         break;
+      }
       case 'del':
         if (!confirm(`Supprimer définitivement « ${x.name} » ?`)) break;
         await api(`/api/files/${x.id}`, { method: 'DELETE' });
@@ -1435,9 +1444,24 @@ async function saveFiche() {
 async function pubFiche() {
   const m = fiches.find((x) => x.uid === fcur?.uid); if (!m) return;
   if (fdirty) return toast('Enregistre d\'abord tes modifications');
-  await api(`/api/files/${m.rid}`, { method: 'PATCH', body: JSON.stringify({ pub: !m.pub }) });
-  toast(m.pub ? 'Fiche redevenue privée' : 'Fiche publiée : visible par tous les connectés');
-  await refresh(); drawFicheEditor();
+  const next = !m.pub;
+  await api(`/api/files/${m.rid}`, { method: 'PATCH', body: JSON.stringify({ pub: next }) });
+  setPubLocal(m.rid, next);
+  toast(next ? 'Fiche publiée : visible par tous les connectés' : 'Fiche redevenue privée');
+  drawFicheEditor();
+}
+/**
+ * Applique tout de suite un changement de publication à l'écran : GitHub peut renvoyer l'ancienne
+ * liste pendant quelques secondes. On revérifie ensuite auprès du serveur.
+ */
+const pendingPub = new Map(); // rid → { pub, until }
+function setPubLocal(rid, pub) {
+  pendingPub.set(rid, { pub, until: Date.now() + 60_000 });
+  const x = files.find((y) => y.id === rid); if (x) x.pub = pub;
+  const f = fiches.find((y) => y.rid === rid); if (f) f.pub = pub;
+  rawJson = ''; // la prochaine lecture du serveur sera appliquée même si elle paraît identique
+  render(); drawFicheList(); drawRecent();
+  for (const ms of [2500, 8000]) setTimeout(() => { if (session) refresh().then(() => { if (fcur && !$('#tab-fiches').hidden) drawFicheEditor(); }); }, ms);
 }
 async function delFiche() {
   const m = fiches.find((x) => x.uid === fcur?.uid); if (!m) return;
@@ -1470,6 +1494,158 @@ function setFView(v) {
   $('#fiche-map').hidden = v !== 'map';
   if (v === 'map') drawMap();
 }
+
+// ---------- clé d'export / import des fiches ----------
+// Format : AXH1.<clé AES 32 o>.<iv 12 o>.<données> (base64url). Données = JSON gzippé puis chiffré
+// en AES-256-GCM avec une clé aléatoire contenue dans la clé d'export elle-même.
+async function pipeBytes(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+async function makeExportKey() {
+  const mine = fiches.filter((f) => f.own);
+  if (!mine.length) throw new Error('Tu n\'as aucune fiche à exporter.');
+  const json = new TextEncoder().encode(JSON.stringify({ v: 1, at: Date.now(), fiches: mine.map((f) => f.data) }));
+  const zip = await pipeBytes(json, new CompressionStream('gzip'));
+  const raw = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, zip));
+  return { key: `AXH1.${b64url(raw)}.${b64url(iv)}.${b64url(ct)}`, count: mine.length };
+}
+async function readExportKey(text) {
+  const m = /AXH1\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]+)/.exec(String(text).replace(/\s+/g, ''));
+  if (!m) throw new Error('Ce n\'est pas une clé d\'export AXHUB complète.');
+  try {
+    const key = await crypto.subtle.importKey('raw', unb64url(m[1]), 'AES-GCM', false, ['decrypt']);
+    const zip = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64url(m[2]) }, key, unb64url(m[3])));
+    const data = JSON.parse(new TextDecoder().decode(await pipeBytes(zip, new DecompressionStream('gzip'))));
+    if (data?.v !== 1 || !Array.isArray(data.fiches)) throw new Error();
+    return data;
+  } catch { throw new Error('Clé abîmée ou incomplète : recopie-la en entier.'); }
+}
+async function uploadFicheData(data) {
+  const file = new File([JSON.stringify(data)], `${String(data.title || 'fiche').trim().slice(0, 80)}.fiche`, { type: FICHE_MIME });
+  const el = document.createElement('div');
+  el.innerHTML = '<span class="job-pct"></span><span class="job-bar"><i></i></span>';
+  const id = await upload({ file, el, tags: data.tags || [], extra: { fiche: { uid: data.uid, type: data.type } } });
+  ficheCache.set(id, data);
+  return id;
+}
+$('#tr-make').addEventListener('click', async () => {
+  const b = $('#tr-make'); b.disabled = true;
+  try {
+    const { key, count } = await makeExportKey();
+    $('#tr-key').value = key; $('#tr-key').hidden = false; $('#tr-key-actions').hidden = false;
+    $('#tr-size').textContent = `${count} fiche${count > 1 ? 's' : ''} · ${formatSize(key.length)}`;
+    $('#tr-key').select();
+  } catch (err) { toast(err.message); } finally { b.disabled = false; }
+});
+$('#tr-copy').addEventListener('click', () => navigator.clipboard.writeText($('#tr-key').value).then(() => toast('Clé copiée'), () => { $('#tr-key').select(); toast('Copie impossible : sélectionne et copie à la main'); }));
+$('#tr-save').addEventListener('click', () => saveBlob(new Blob([$('#tr-key').value], { type: 'text/plain' }), `axhub-fiches-${new Date().toISOString().slice(0, 10)}.txt`));
+$('#tr-import').addEventListener('click', async () => {
+  const out = $('#tr-out'), b = $('#tr-import');
+  out.className = 'msg'; b.disabled = true;
+  try {
+    const data = await readExportKey($('#tr-in').value);
+    let added = 0, skipped = 0;
+    for (const [i, d] of data.fiches.entries()) {
+      out.textContent = `> import ${i + 1}/${data.fiches.length}…`;
+      if (!d?.uid || fiches.some((f) => f.uid === d.uid && f.own)) { skipped++; continue; }
+      await uploadFicheData({ ...d, updated: Date.now() });
+      added++;
+    }
+    await refresh();
+    out.textContent = `> ${added} fiche${added > 1 ? 's' : ''} importée${added > 1 ? 's' : ''}${skipped ? ` · ${skipped} déjà présente${skipped > 1 ? 's' : ''}` : ''}.`;
+    $('#tr-in').value = '';
+  } catch (err) { out.className = 'msg err'; out.textContent = `> ${err.message}`; } finally { b.disabled = false; }
+});
+
+// ---------- sauvegarde complète en .zip ----------
+// Contenu : fichiers/… (déchiffrés, vrais noms), fiches/….json, et axhub.json (index : tags, dates, publication).
+const safeName = (n) => String(n || 'sans-nom').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 150);
+function zipProgress(step, done, total) {
+  $('#zip-prog').hidden = false;
+  $('#zip-step').textContent = step;
+  const p = total ? Math.floor((done / total) * 100) : 0;
+  $('#zip-pct').textContent = total ? `${done} / ${total}` : '';
+  $('#zip-bar').style.width = `${p}%`;
+}
+$('#zip-make').addEventListener('click', async () => {
+  const b = $('#zip-make'), out = $('#zip-out');
+  b.disabled = true; out.className = 'msg'; out.textContent = '';
+  try {
+    const mineFiles = files.filter((x) => x.mine && !isFiche(x) && !x.broken && !x.enc2);
+    const mineFiches = fiches.filter((f) => f.own);
+    const total = mineFiles.reduce((a, x) => a + x.size, 0);
+    if (!mineFiles.length && !mineFiches.length) throw new Error('Rien à exporter pour l\'instant.');
+    if (total > 1.8 * 1024 ** 3 && !confirm(`Tes fichiers font ${formatSize(total)} : l'archive sera préparée en mémoire et peut être lente, voire échouer sur un petit appareil. Continuer ?`)) return;
+    const zip = new ZipWriter(), manifest = { v: 1, app: 'AXHUB', exported: new Date().toISOString(), files: [], fiches: [] };
+    let n = 0;
+    for (const x of mineFiles) {
+      zipProgress(`fichier : ${x.name}`, n++, mineFiles.length + mineFiches.length);
+      const blob = x.enc ? await decryptToBlob(x) : await (await fetchStored(x)).blob();
+      const path = await zip.add(`fichiers/${safeName(x.name)}`, blob, x.created);
+      manifest.files.push({ path, name: x.name, type: x.type || '', tags: x.tags || [], created: x.created, pub: !!x.pub });
+    }
+    for (const f of mineFiches) {
+      zipProgress(`fiche : ${f.data.title}`, n++, mineFiles.length + mineFiches.length);
+      const path = await zip.add(`fiches/${safeName(f.data.title || 'fiche')}.json`, new TextEncoder().encode(JSON.stringify(f.data, null, 2)), f.data.updated || f.created);
+      manifest.fiches.push({ path, uid: f.data.uid, pub: !!f.pub });
+    }
+    await zip.add('axhub.json', new TextEncoder().encode(JSON.stringify(manifest, null, 2)));
+    zipProgress('archive prête', 1, 1);
+    saveBlob(zip.blob(), `axhub-sauvegarde-${new Date().toISOString().slice(0, 10)}.zip`);
+    out.textContent = `> ${mineFiles.length} fichier${mineFiles.length > 1 ? 's' : ''} et ${mineFiches.length} fiche${mineFiches.length > 1 ? 's' : ''} exportés.`;
+  } catch (err) { $('#zip-prog').hidden = true; out.className = 'msg err'; out.textContent = `> ${err.message}`; }
+  finally { b.disabled = false; }
+});
+$('#zip-file').addEventListener('change', () => {
+  const f = $('#zip-file').files[0];
+  $('#zip-name').textContent = f ? `${f.name} · ${formatSize(f.size)}` : 'choisir un fichier .zip';
+  $('#zip-import').disabled = !f;
+});
+$('#zip-import').addEventListener('click', async () => {
+  const f = $('#zip-file').files[0]; if (!f) return;
+  const b = $('#zip-import'), out = $('#zip-out');
+  b.disabled = true; out.className = 'msg'; out.textContent = '';
+  let addedF = 0, addedS = 0, skipped = 0; const failed = [];
+  try {
+    const entries = (await readZip(f)).filter((e) => !e.dir && !/(^|\/)(__MACOSX\/|\.DS_Store$)/.test(e.name));
+    const man = entries.find((e) => e.name === 'axhub.json');
+    const manifest = man ? JSON.parse(await (await man.read()).text()) : null;
+    const fmeta = new Map((manifest?.files || []).map((m) => [m.path, m]));
+    const smeta = new Map((manifest?.fiches || []).map((m) => [m.path, m]));
+    const work = entries.filter((e) => e !== man);
+    for (const [i, e] of work.entries()) {
+      zipProgress(e.name, i, work.length);
+      try {
+        const blob = await e.read();
+        // fiche AXHUB ?
+        if (smeta.has(e.name) || (/^fiches\/.+\.json$/i.test(e.name) && !fmeta.has(e.name))) {
+          let data = null;
+          try { data = JSON.parse(await blob.text()); } catch {}
+          if (data?.v === 1 && data.uid && Array.isArray(data.fields)) {
+            if (fiches.some((x) => x.uid === data.uid && x.own)) { skipped++; continue; }
+            const id = await uploadFicheData({ ...data, updated: Date.now() });
+            if (smeta.get(e.name)?.pub) await api(`/api/files/${id}`, { method: 'PATCH', body: JSON.stringify({ pub: true }) });
+            addedS++; continue;
+          }
+        }
+        const m = fmeta.get(e.name);
+        const name = m?.name || e.name.split('/').pop();
+        if (files.some((x) => x.mine && !isFiche(x) && x.name === name && x.size === blob.size)) { skipped++; continue; }
+        const file = new File([blob], name, { type: m?.type || '' });
+        const id = await upload({ file, el: jobEl(name), tags: m?.tags || [], extra: m?.created ? { created: m.created } : {} });
+        if (m?.pub) await api(`/api/files/${id}`, { method: 'PATCH', body: JSON.stringify({ pub: true }) });
+        addedF++;
+      } catch (err) { failed.push(`${e.name} (${err.message})`); if (/Espace plein/.test(err.message)) break; }
+    }
+    zipProgress('terminé', 1, 1);
+    await refresh();
+    out.className = failed.length ? 'msg err' : 'msg';
+    out.textContent = `> ${addedF} fichier${addedF > 1 ? 's' : ''} et ${addedS} fiche${addedS > 1 ? 's' : ''} importés${skipped ? ` · ${skipped} déjà présent${skipped > 1 ? 's' : ''}` : ''}${failed.length ? ` · échec : ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}` : ''}.`;
+  } catch (err) { $('#zip-prog').hidden = true; out.className = 'msg err'; out.textContent = `> ${err.message}`; }
+  finally { b.disabled = false; }
+});
 
 // ---------- carte des liens (graphe à forces, en SVG) ----------
 const map = { nodes: [], edges: [], k: 1, tx: 0, ty: 0, raf: 0, drag: null, heat: 1 };
