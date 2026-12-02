@@ -1,6 +1,11 @@
 # AXHUB_
 
-Espace de fichiers chiffrés, outils OSINT et chat pair à pair, **accessible avec un pass** acheté sur le bot Discord.
+Plateforme OSINT privée : recherche centrale, fiches et carte des liens, outils OSINT, coffre de fichiers chiffré, applications et chat pair à pair. **Accès avec un pass** acheté sur le bot Discord.
+
+Une fois connecté :
+- **Accueil** : une barre de recherche qui reconnaît le type (email, domaine, IP, URL, téléphone, pseudo, nom), cherche dans les fiches et les fichiers, et prépare les outils OSINT adaptés (déjà remplis, à lancer un par un ou tous).
+- **Fiches** : un dossier par personne, organisation, pseudo, email, téléphone, domaine, lieu… avec champs, notes, sources, tags et liens entre fiches ; **carte des liens** interactive (glisser, zoomer, cliquer) ; export Markdown. Chaque fiche est un petit fichier chiffré : privée par défaut, publiable (lecture seule pour les autres), comptée dans l'espace.
+- **Fichiers**, **OSINT**, **Applications** (Obscura, SecuCrypt, ouvrables dans le site), **Mon compte**.
 
 - **Pass** : 30 symboles (majuscules, minuscules, chiffres, symboles). Le même sert à se connecter au site et au bot (`/connexion`).
 - **Niveaux** : Basique, Pro, Ultime. Durées : 1 jour, 1 semaine, 1 mois, à vie.
@@ -47,20 +52,21 @@ Les anciens fichiers (en clair, ou chiffrés avec l'ancienne phrase secrète) ap
 
 | commande | qui | effet |
 |---|---|---|
-| `/acheter` | tous | offres et prix (`bot/offres.json`), comment payer |
+| `/acheter` | tous | offres et prix, comment payer (les mêmes que la section Tarifs du site) |
 | `/connexion` | tous | relie ton compte Discord à ton pass (fenêtre privée) |
 | `/compte` | tous | niveau, fin, espace, recherches du jour |
 | `/deconnexion` | tous | délie le pass de ce compte Discord |
 | `/pass creer niveau duree [note]` | owners | crée un pass après paiement, et te donne le message à envoyer à l'acheteur |
 | `/pass liste` · `info` · `supprimer` · `prolonger` · `niveau` | owners | gestion des pass |
+| `/boutique voir` · `prix niveau duree montant` · `paiement texte` · `lien url` · `intro texte` | owners | ce que voient les acheteurs, sur le site (Tarifs) **et** dans `/acheter` |
 | `/code` | owners | code owner du moment (aussi envoyé en MP à chaque rotation) |
 | `/stats` · `/remove id` | owners | fichiers |
 
 Toutes les réponses ne sont visibles que par la personne qui tape la commande.
 
-**Paiement manuel** : l'acheteur paie comme indiqué dans `offres.json`, un owner vérifie puis fait `/pass creer`. Modifie `offres.json` (prix, moyen de paiement) quand tu veux, sans redémarrer.
+**Paiement manuel** : l'acheteur paie comme indiqué par `/boutique paiement`, un owner vérifie puis fait `/pass creer`. Prix, moyen de paiement et lien Discord sont stockés dans le Worker : un changement avec `/boutique` apparaît tout de suite sur le site et dans `/acheter`.
 
-Fichiers à mettre chez l'hébergeur : `bot.py`, `lib.py`, `requirements.txt`, `offres.json` + les variables `DISCORD_TOKEN`, `SEED` (la même que le Worker), `WORKER_URL`, `OWNER_IDS`, `SITE_URL` (dans le panneau, ou dans `env.txt` / `.env` à côté de `bot.py`). `python bot/test_lib.py` vérifie que le bot calcule les mêmes codes que le Worker.
+Fichiers à mettre chez l'hébergeur : `bot.py`, `lib.py`, `requirements.txt` + les variables `DISCORD_TOKEN`, `SEED` (la même que le Worker), `WORKER_URL`, `OWNER_IDS`, `SITE_URL` (dans le panneau, ou dans `env.txt` / `.env` à côté de `bot.py`). `python bot/test_lib.py` vérifie que le bot calcule les mêmes codes que le Worker.
 
 ## Chat pair à pair
 

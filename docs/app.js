@@ -1,4 +1,4 @@
-import { CATEGORIES, HELP, SORTS, categoryOf, cleanTags, extOf, formatSize, runQuery } from './search.js';
+import { CATEGORIES, HELP, SORTS, categoryOf, cleanTags, extOf, formatSize, norm, runQuery } from './search.js';
 import { DIRECTORY, TOOLS } from './osint.js';
 import { initChat } from './chat.js';
 import { decryptStream, encryptRange, importRoomKey as importKey, openFileKey, openMeta, sealMeta, storedSize, unlockVault } from './crypto.js';
@@ -152,10 +152,12 @@ function upperAt(open, t) {
   }
   E('.e-collarette').setAttribute('d', c + 'Z');
 }
-const lashes = Array.from({ length: 15 }, (_, i) => {
+// Cils : courbés vers l'extérieur, plus longs et plus inclinés vers le coin externe (à droite).
+const lashes = Array.from({ length: 11 }, (_, i) => {
   const l = document.createElementNS(SVGNS, 'path');
   E('.e-lashes').appendChild(l);
-  return { el: l, t: 0.1 + (i / 14) * 0.8, len: 9 + Math.sin((i / 14) * Math.PI) * 9 };
+  const u = i / 10;
+  return { el: l, t: 0.16 + u * 0.78, len: 10 + u * 16 + Math.sin(u * Math.PI) * 6, sweep: 0.15 + u * 0.95, w: 1.4 + u * 1.4 };
 });
 
 function drawEye() {
@@ -163,7 +165,7 @@ function drawEye() {
   const d = shapePath(Math.max(o, 0.02));
   for (const el of eyeSvg.querySelectorAll('.e-shape')) el.setAttribute('d', d);
   E('.e-socket').setAttribute('d', shapePath(1.12)); // orbite, un peu plus grande que l'œil
-  E('.e-crease').setAttribute('d', upperPath(Math.max(o, 0.3) * 1.06 + 0.05, -16));
+  E('.e-crease').setAttribute('d', upperPath(Math.max(o, 0.3) * 1.04 + 0.08, -30));
   E('.e-rim-up').setAttribute('d', upperPath(Math.max(o, 0.02)));
   E('.e-rim-glow').setAttribute('d', upperPath(Math.max(o, 0.02)));
   E('.e-rim-low').setAttribute('d', lowerPath(Math.max(o, 0.02)));
@@ -172,9 +174,13 @@ function drawEye() {
     const p = upperAt(Math.max(o, 0.02), lh.t);
     const n = Math.hypot(p.dx, p.dy) || 1;
     const nx = p.dy / n, ny = -p.dx / n; // normale vers l'extérieur
-    const tilt = (lh.t - 0.5) * 0.9;
-    const ex = p.x + (nx + tilt) * lh.len, ey = p.y + ny * lh.len;
-    lh.el.setAttribute('d', `M${p.x.toFixed(1)} ${p.y.toFixed(1)} Q${(p.x + nx * lh.len * 0.6).toFixed(1)} ${(p.y + ny * lh.len * 0.6).toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
+    // direction : normale, penchée vers le coin externe ; extrémité recourbée vers le haut
+    const dx = nx + lh.sweep * 0.9, dy = ny - lh.sweep * 0.15, dn = Math.hypot(dx, dy);
+    const ux = dx / dn, uy = dy / dn;
+    const cx1 = p.x + nx * lh.len * 0.55, cy1 = p.y + ny * lh.len * 0.55;
+    const ex = p.x + ux * lh.len, ey = p.y + uy * lh.len - lh.len * 0.12;
+    lh.el.setAttribute('d', `M${p.x.toFixed(1)} ${p.y.toFixed(1)} Q${cx1.toFixed(1)} ${cy1.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
+    lh.el.setAttribute('stroke-width', (lh.w * Math.min(1, o * 1.5)).toFixed(2));
   }
   const sq = 1 - Math.abs(eye.x) / 420;
   E('.e-iris').setAttribute('transform', `translate(${(CX + eye.x).toFixed(2)} ${(CY + eye.y).toFixed(2)}) scale(${sq.toFixed(3)} 1)`);
@@ -357,6 +363,7 @@ function logout(msg) {
 function resetData() {
   chatVault(null);
   me = null; files = []; rawJson = ''; keyCache.clear(); queue.length = 0;
+  fiches = []; ficheCache.clear(); fcur = null; fdirty = false;
   if (pv.open) closePreview();
   $('#list').innerHTML = ''; $('#queue').innerHTML = ''; $('#legacy').hidden = true;
 }
@@ -484,14 +491,18 @@ function drawMe() {
 }
 
 // ---------- onglets ----------
-const TABS = { files: 'Fichiers', osint: 'OSINT', apps: 'Applications', account: 'Mon compte' };
+const TABS = { home: 'Accueil', fiches: 'Fiches', files: 'Fichiers', osint: 'OSINT', apps: 'Applications', account: 'Mon compte' };
 function setTab(name) {
-  if (!TABS[name]) name = 'files';
+  if (!TABS[name]) name = 'home';
+  if (name !== 'fiches' && fdirty && !$('#tab-fiches').hidden && !confirm('La fiche ouverte a des modifications non enregistrées. Quitter quand même ?')) return;
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
   for (const t of Object.keys(TABS)) $(`#tab-${t}`).hidden = name !== t;
   $('#page-title').textContent = TABS[name];
+  document.querySelector('.kpis').hidden = !['home', 'files'].includes(name);
   if (name === 'osint') { initOsint(); drawOsintUsage(); }
   if (name === 'apps') drawApps();
+  if (name === 'fiches') { drawFicheList(); drawFicheEditor(); if (fview === 'map') drawMap(); }
+  if (name === 'home') { drawRecent(); setTimeout(() => $('#omni').focus(), 0); }
   if (name === 'account') drawAccount();
   local.set('vault.tab', name);
 }
@@ -518,7 +529,7 @@ async function enter() {
   if (!session) return;
   show('app'); tick();
   try { await loadMe(); } catch (err) { if (session) toast(err.message); }
-  setTab(local.get('vault.tab', 'files'));
+  setTab(local.get('vault.tab', 'home'));
   await refresh();
 }
 
@@ -557,7 +568,7 @@ async function loadFiles(force = false) {
 }
 
 async function refresh() {
-  try { await loadFiles(true); render(); }
+  try { await loadFiles(true); render(); await loadFiches(); }
   catch (err) { if (session) $('#list').innerHTML = `<p class="empty">&gt; ${esc(err.message)}</p>`; }
 }
 
@@ -581,7 +592,8 @@ function query(skip) {
 }
 // « voir » : tout / mes fichiers / publiés
 const SCOPES = [['', 'tout'], ['mine', 'mes fichiers'], ['pub', 'publiés']];
-const scoped = () => (f.scope === 'mine' ? files.filter((x) => x.mine) : f.scope === 'pub' ? files.filter((x) => x.pub) : files);
+const plainFiles = () => files.filter((x) => x.type !== 'application/x-axhub-fiche');
+const scoped = () => { const fl = plainFiles(); return f.scope === 'mine' ? fl.filter((x) => x.mine) : f.scope === 'pub' ? fl.filter((x) => x.pub) : fl; };
 const count = (q) => runQuery(scoped(), q).results.length;
 
 function chips(el, items, isOn, key) {
@@ -593,7 +605,8 @@ function render() {
   const pool = scoped();
   const { results, errors, words, sorted } = runQuery(pool, query(), sortSel.value);
   pvList = results;
-  chips($('#f-scope'), SCOPES.map(([v, l]) => [v, l, (v === 'mine' ? files.filter((x) => x.mine) : v === 'pub' ? files.filter((x) => x.pub) : files).length]), (v) => f.scope === v, 'scope');
+  const pf = plainFiles();
+  chips($('#f-scope'), SCOPES.map(([v, l]) => [v, l, (v === 'mine' ? pf.filter((x) => x.mine) : v === 'pub' ? pf.filter((x) => x.pub) : pf).length]), (v) => f.scope === v, 'scope');
 
   // boutons de filtre avec le nombre de résultats qu'ils donneraient
   const byType = {};
@@ -614,12 +627,12 @@ function render() {
   $('#legacy').hidden = !legacy.length;
   $('#legacy-pass').hidden = !files.some((x) => x.enc2);
   $('#legacy-n').textContent = `${legacy.length} fichier${legacy.length > 1 ? 's' : ''} (${formatSize(legacy.reduce((a, x) => a + x.size, 0))})`;
-  const total = files.reduce((a, x) => a + x.size, 0);
-  $('#stat-count').textContent = files.length;
+  const total = pf.reduce((a, x) => a + x.size, 0);
+  $('#stat-count').textContent = pf.length;
   $('#stat-size').textContent = `${formatSize(total)} au total`;
-  const mine = files.filter((x) => x.mine);
+  const mine = pf.filter((x) => x.mine);
   $('#kpi-mine').textContent = mine.length;
-  $('#kpi-pub').textContent = `${mine.filter((x) => x.pub).length} publiés · ${files.filter((x) => x.pub).length} visibles par tous`;
+  $('#kpi-pub').textContent = `${mine.filter((x) => x.pub).length} publiés · ${pf.filter((x) => x.pub).length} visibles par tous`;
   const shownSize = results.reduce((a, x) => a + x.size, 0);
   const active = $('#search').value.trim() || f.type || f.size || f.date || f.tags.length;
   $('#reset').hidden = !active;
@@ -857,7 +870,7 @@ async function poll() {
     const added = files.filter((y) => !before.has(y.id)).length;
     const removed = [...before.keys()].filter((id) => !after.has(id)).length;
     const changed = files.filter((y) => before.has(y.id) && sig(before.get(y.id)) !== sig(y)).length;
-    render();
+    render(); loadFiches();
     const msg = [added && `${added} ajouté${added > 1 ? 's' : ''}`, removed && `${removed} supprimé${removed > 1 ? 's' : ''}`, changed && `${changed} modifié${changed > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
     if (msg) toast(`Mis à jour : ${msg}`);
     const r = $('#live').getBoundingClientRect(); pulse(r.left + r.width / 2, r.top + r.height / 2);
@@ -1182,6 +1195,460 @@ function initOsint() {
   };
   $('#dir-search').addEventListener('input', renderDir);
   renderDir();
+}
+
+// ---------- fiches ----------
+// Une fiche = un petit fichier JSON chiffré comme les autres (type FICHE_MIME), donc privée par défaut,
+// publiable, comptée dans l'espace. Modifier = envoyer la nouvelle version puis supprimer l'ancienne ;
+// les liens pointent vers l'uid de la fiche, qui ne change jamais.
+const FICHE_MIME = 'application/x-axhub-fiche';
+const FTYPES = {
+  personne: { label: 'Personne', color: '#ff3048', glyph: '●', fields: ['Nom complet', 'Pseudos', 'Emails', 'Téléphones', 'Ville', 'Employeur', 'Réseaux sociaux'] },
+  organisation: { label: 'Organisation', color: '#ff8a3d', glyph: '■', fields: ['Raison sociale', 'SIREN / n° légal', 'Site web', 'Adresse', 'Dirigeants'] },
+  pseudo: { label: 'Pseudo', color: '#b46bff', glyph: '@', fields: ['Plateformes', 'Première apparition'] },
+  email: { label: 'Email', color: '#3bb8ff', glyph: '✉', fields: ['Domaine', 'Fuites connues', 'Comptes liés'] },
+  telephone: { label: 'Téléphone', color: '#3bff8a', glyph: '☎', fields: ['Opérateur', 'Pays', 'Comptes liés'] },
+  domaine: { label: 'Domaine / site', color: '#ffd23b', glyph: '◇', fields: ['Registrar', 'Création', 'Hébergeur / IP', 'Sous-domaines'] },
+  lieu: { label: 'Lieu', color: '#2ee6c8', glyph: '⌖', fields: ['Adresse', 'Coordonnées'] },
+  autre: { label: 'Autre', color: '#a98b90', glyph: '◆', fields: [] },
+};
+let fiches = [];          // fiches lisibles : { rid, uid, mine, pub, data }
+const ficheCache = new Map(); // rid → data
+let fcur = null;          // fiche ouverte (copie de travail)
+let fdirty = false;
+let fview = 'list';
+const fid = () => [...crypto.getRandomValues(new Uint8Array(9))].map((b) => b.toString(36).padStart(2, '0')).join('').slice(0, 14);
+const ftype = (t) => FTYPES[t] || FTYPES.autre;
+const isFiche = (x) => x.type === FICHE_MIME;
+
+async function loadFiches() {
+  const list = files.filter((x) => isFiche(x) && !x.broken);
+  const out = await Promise.all(list.map(async (x) => {
+    let data = ficheCache.get(x.id);
+    if (!data) {
+      try {
+        data = JSON.parse(new TextDecoder().decode(await (await decryptToBlob(x)).arrayBuffer()));
+        ficheCache.set(x.id, data);
+      } catch { return null; }
+    }
+    return { rid: x.id, uid: data.uid, mine: x.mine || !!me?.owner, own: x.mine, pub: !!x.pub, created: x.created, data };
+  }));
+  // une seule version par uid (la plus récente) si une sauvegarde a été interrompue
+  const byUid = new Map();
+  for (const f of out.filter(Boolean)) { const o = byUid.get(f.uid); if (!o || (f.data.updated || 0) > (o.data.updated || 0)) byUid.set(f.uid, f); }
+  fiches = [...byUid.values()].sort((a, b) => (b.data.updated || 0) - (a.data.updated || 0));
+  for (const id of ficheCache.keys()) if (!files.some((x) => x.id === id)) ficheCache.delete(id);
+  drawFicheList(); drawRecent();
+  if (fview === 'map' && !$('#tab-fiches').hidden) drawMap();
+  $('#mod-fiches').textContent = `${fiches.length} fiche${fiches.length > 1 ? 's' : ''} · carte des liens`;
+}
+
+const ficheText = (d) => norm([d.title, d.subtitle, ftype(d.type).label, ...(d.fields || []).flatMap((f) => [f.k, f.v]), ...(d.tags || []), d.notes, ...(d.sources || [])].join(' '));
+
+function drawFicheList() {
+  const q = norm($('#fiche-q').value.trim()), t = $('#fiche-type-f').value;
+  const list = fiches.filter((f) => (!t || f.data.type === t) && (!q || q.split(/\s+/).every((w) => ficheText(f.data).includes(w))));
+  $('#fiche-list').innerHTML = list.length ? list.map((f) => {
+    const ty = ftype(f.data.type);
+    const sub = f.data.subtitle || (f.data.fields || []).find((x) => x.v)?.v || '';
+    return `<button class="fiche-item${fcur?.uid === f.uid ? ' on' : ''}" data-fiche="${esc(f.uid)}">
+      <span class="fi-ava" style="--c:${ty.color}">${esc(initials(f.data))}</span>
+      <span class="fi-txt"><b>${esc(f.data.title || 'Sans titre')}</b><span>${esc(ty.label)}${sub ? ` · ${esc(sub)}` : ''}</span></span>
+      <span class="fi-meta">${f.pub ? '🌐' : ''}${(f.data.links || []).length ? `<i>${(f.data.links || []).length}↔</i>` : ''}</span>
+    </button>`;
+  }).join('') : `<p class="empty">${fiches.length ? 'Aucune fiche ne correspond.' : 'Aucune fiche pour l\'instant. Crée la première avec « + Nouvelle fiche ».'}</p>`;
+}
+const initials = (d) => (d.title || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+
+function newFiche(seed = {}) {
+  const type = seed.type || 'personne';
+  return {
+    v: 1, uid: fid(), type, title: seed.title || '', subtitle: '',
+    fields: [...ftype(type).fields.map((k) => ({ k, v: '' })), ...(seed.fields || [])].filter((f, i, a) => !(f.v === '' && a.some((g) => g.k === f.k && g.v))),
+    tags: [], notes: '', sources: [], links: [], created: Date.now(), updated: Date.now(),
+  };
+}
+
+function openFiche(uid, data = null) {
+  if (fdirty && !confirm('Des modifications ne sont pas enregistrées. Les abandonner ?')) return;
+  const f = data ? null : fiches.find((x) => x.uid === uid);
+  fcur = data ? structuredClone(data) : f ? structuredClone(f.data) : null;
+  fdirty = false;
+  if (fview === 'map') setFView('list');
+  drawFicheEditor(); drawFicheList();
+}
+
+function drawFicheEditor() {
+  const box = $('#fiche-edit');
+  if (!fcur) {
+    box.innerHTML = `<div class="fe-empty"><span>◆</span><h3>Choisis une fiche</h3><p class="muted">ou crée-en une nouvelle. Une fiche rassemble tout ce que tu sais sur une personne, une organisation, un pseudo, un domaine… et ses liens avec les autres fiches.</p><button class="btn small primary" data-fe="new">+ Nouvelle fiche</button></div>`;
+    return;
+  }
+  const meta = fiches.find((x) => x.uid === fcur.uid);
+  const ro = meta && !meta.mine; // fiche publiée par quelqu'un d'autre : lecture seule
+  const ty = ftype(fcur.type);
+  const dis = ro ? 'disabled' : '';
+  const others = fiches.filter((x) => x.uid !== fcur.uid);
+  box.innerHTML = `
+    <div class="fe-head">
+      <span class="fe-ava" style="--c:${ty.color}">${esc(initials(fcur))}</span>
+      <div class="fe-titles">
+        <input class="fe-title" data-k="title" value="${esc(fcur.title)}" placeholder="Nom de la fiche" ${dis} aria-label="Titre">
+        <input class="fe-sub" data-k="subtitle" value="${esc(fcur.subtitle || '')}" placeholder="résumé en une ligne (rôle, alias, contexte…)" ${dis} aria-label="Sous-titre">
+      </div>
+      <div class="fe-actions">
+        ${ro ? '<span class="fe-ro">lecture seule · publiée par un autre membre</span>' : `
+        <button class="btn small primary" data-fe="save" ${fdirty ? '' : 'disabled'}>Enregistrer</button>
+        ${meta ? `<button class="btn small" data-fe="pub" title="${meta.pub ? 'Rendre privée' : 'Publier : visible par tous les connectés'}">${meta.pub ? '🌐 publiée' : '🔒 privée'}</button>` : ''}`}
+        <button class="btn small" data-fe="search" title="Lancer la recherche centrale sur cette fiche">⌕ Rechercher</button>
+        <button class="btn small" data-fe="export" title="Exporter (Markdown)">⇩</button>
+        ${!ro && meta ? '<button class="btn small danger" data-fe="del" title="Supprimer la fiche">✕</button>' : ''}
+      </div>
+    </div>
+    <div class="fe-types" role="radiogroup" aria-label="Type">${Object.entries(FTYPES).map(([k, t]) => `<button role="radio" aria-checked="${fcur.type === k}" data-ftype="${k}" style="--c:${t.color}" ${dis}>${t.glyph} ${t.label}</button>`).join('')}</div>
+    <div class="fe-grid">
+      <section class="fe-card fe-fields">
+        <h4>Informations</h4>
+        ${(fcur.fields || []).map((f, i) => `<div class="fe-row"><input data-fk="${i}" value="${esc(f.k)}" placeholder="champ" ${dis} aria-label="Nom du champ"><input data-fv="${i}" value="${esc(f.v)}" placeholder="—" ${dis} aria-label="${esc(f.k || 'valeur')}">${ro ? '' : `<button class="icon" data-fdel="${i}" aria-label="Retirer ce champ">×</button>`}</div>`).join('')}
+        ${ro ? '' : '<button class="link" data-fe="addfield">+ ajouter un champ</button>'}
+      </section>
+      <section class="fe-card">
+        <h4>Notes</h4>
+        <textarea data-k="notes" rows="7" placeholder="Ce que tu sais, chronologie, hypothèses…" ${dis}>${esc(fcur.notes || '')}</textarea>
+        <h4>Tags</h4>
+        <input data-k="tags" value="${esc((fcur.tags || []).join(', '))}" placeholder="ex : enquête-x, prioritaire" ${dis}>
+      </section>
+      <section class="fe-card">
+        <h4>Sources</h4>
+        ${(fcur.sources || []).map((u, i) => `<div class="fe-row fe-src">${ro ? `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>` : `<input data-src="${i}" value="${esc(u)}" placeholder="https://…" aria-label="Source"><a class="icon" href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer" title="Ouvrir">↗</a><button class="icon" data-srcdel="${i}" aria-label="Retirer">×</button>`}</div>`).join('') || '<p class="muted">Aucune source.</p>'}
+        ${ro ? '' : '<button class="link" data-fe="addsrc">+ ajouter une source</button>'}
+      </section>
+      <section class="fe-card">
+        <h4>Liens <span class="muted">(carte des liens)</span></h4>
+        <div class="fe-links">${(fcur.links || []).map((l, i) => {
+          const o = fiches.find((x) => x.uid === l.to);
+          return `<div class="fe-link"><span class="fi-ava sm" style="--c:${ftype(o?.data.type).color}">${esc(o ? initials(o.data) : '?')}</span><button class="link" data-fiche="${esc(l.to)}">${esc(o?.data.title || 'fiche introuvable')}</button><span class="fe-rel">${esc(l.rel || 'lié à')}</span>${ro ? '' : `<button class="icon" data-ldel="${i}" aria-label="Retirer le lien">×</button>`}</div>`;
+        }).join('') || '<p class="muted">Aucun lien.</p>'}</div>
+        ${ro || !others.length ? '' : `<div class="fe-addlink"><select data-lnew aria-label="Fiche à lier">${others.map((o) => `<option value="${esc(o.uid)}">${esc(o.data.title || 'Sans titre')} · ${esc(ftype(o.data.type).label)}</option>`).join('')}</select><input data-lrel placeholder="relation (ex : collègue, alias de…)" aria-label="Relation"><button class="btn small" data-fe="addlink">lier</button></div>`}
+        ${backlinks()}
+      </section>
+    </div>
+    <p class="fe-foot muted">${meta ? `créée le ${new Date(fcur.created).toLocaleDateString('fr-FR')} · modifiée le ${new Date(fcur.updated).toLocaleString('fr-FR')}` : 'nouvelle fiche, pas encore enregistrée'} · Ctrl+S pour enregistrer</p>`;
+}
+const safeUrl = (u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`);
+function backlinks() {
+  const back = fiches.filter((x) => (x.data.links || []).some((l) => l.to === fcur.uid));
+  if (!back.length) return '';
+  return `<h4 class="fe-back">Citée par</h4>${back.map((b) => `<div class="fe-link"><span class="fi-ava sm" style="--c:${ftype(b.data.type).color}">${esc(initials(b.data))}</span><button class="link" data-fiche="${esc(b.uid)}">${esc(b.data.title || 'Sans titre')}</button><span class="fe-rel">${esc((b.data.links.find((l) => l.to === fcur.uid) || {}).rel || 'lié à')}</span></div>`).join('')}`;
+}
+
+function markDirty() { fdirty = true; const b = $('#fiche-edit [data-fe=save]'); if (b) b.disabled = false; }
+$('#fiche-edit').addEventListener('input', (e) => {
+  if (!fcur) return;
+  const t = e.target;
+  if (t.dataset.k === 'tags') fcur.tags = cleanTags(t.value);
+  else if (t.dataset.k) fcur[t.dataset.k] = t.value;
+  else if (t.dataset.fk != null) fcur.fields[+t.dataset.fk].k = t.value;
+  else if (t.dataset.fv != null) fcur.fields[+t.dataset.fv].v = t.value;
+  else if (t.dataset.src != null) fcur.sources[+t.dataset.src] = t.value.trim();
+  else return;
+  if (t.dataset.k === 'title') { const a = $('#fiche-edit .fe-ava'); if (a) a.textContent = initials(fcur); }
+  markDirty();
+});
+$('#fiche-edit').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  if (b.dataset.fiche) return openFiche(b.dataset.fiche);
+  if (b.dataset.ftype) {
+    // nouveau type : on retire les champs vides de l'ancien modèle, on ajoute ceux du nouveau
+    const oldT = ftype(fcur.type).fields;
+    fcur.type = b.dataset.ftype;
+    fcur.fields = fcur.fields.filter((f) => f.v.trim() || !oldT.includes(f.k));
+    for (const k of ftype(fcur.type).fields) if (!fcur.fields.some((f) => f.k === k)) fcur.fields.push({ k, v: '' });
+    markDirty(); return drawFicheEditor();
+  }
+  if (b.dataset.fdel != null) { fcur.fields.splice(+b.dataset.fdel, 1); markDirty(); return drawFicheEditor(); }
+  if (b.dataset.srcdel != null) { fcur.sources.splice(+b.dataset.srcdel, 1); markDirty(); return drawFicheEditor(); }
+  if (b.dataset.ldel != null) { fcur.links.splice(+b.dataset.ldel, 1); markDirty(); return drawFicheEditor(); }
+  switch (b.dataset.fe) {
+    case 'new': return openFiche(null, newFiche());
+    case 'addfield': fcur.fields.push({ k: '', v: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-fk="${fcur.fields.length - 1}"]`)?.focus(); return;
+    case 'addsrc': fcur.sources.push(''); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-src="${fcur.sources.length - 1}"]`)?.focus(); return;
+    case 'addlink': {
+      const to = $('#fiche-edit [data-lnew]').value, rel = $('#fiche-edit [data-lrel]').value.trim().slice(0, 60);
+      if (!to || fcur.links.some((l) => l.to === to)) return toast('Déjà liée');
+      fcur.links.push({ to, rel }); markDirty(); return drawFicheEditor();
+    }
+    case 'save': return saveFiche();
+    case 'pub': return pubFiche();
+    case 'del': return delFiche();
+    case 'export': return exportFiche();
+    case 'search': {
+      const q = (fcur.fields.find((f) => /mail/i.test(f.k) && f.v)?.v || fcur.fields.find((f) => /pseudo/i.test(f.k) && f.v)?.v || fcur.title || '').split(/[,;]/)[0].trim();
+      if (!q) return toast('Remplis d\'abord un nom, un email ou un pseudo');
+      setTab('home'); $('#omni').value = q; return omniSearch();
+    }
+  }
+});
+addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 's' && !$('#tab-fiches').hidden && fcur && fdirty) { e.preventDefault(); saveFiche(); }
+});
+addEventListener('beforeunload', (e) => { if (fdirty) e.preventDefault(); });
+
+let fsaving = false;
+async function saveFiche() {
+  if (!fcur || fsaving) return;
+  if (!fcur.title.trim()) { toast('Donne un nom à la fiche'); $('#fiche-edit .fe-title')?.focus(); return; }
+  fsaving = true;
+  const btn = $('#fiche-edit [data-fe=save]'); if (btn) { btn.disabled = true; btn.textContent = 'chiffrement…'; }
+  const prev = fiches.find((x) => x.uid === fcur.uid);
+  try {
+    fcur.fields = fcur.fields.filter((f) => f.k.trim() || f.v.trim());
+    fcur.sources = fcur.sources.filter(Boolean);
+    fcur.updated = Date.now();
+    const data = structuredClone(fcur);
+    const file = new File([JSON.stringify(data)], `${data.title.trim().slice(0, 80)}.fiche`, { type: FICHE_MIME });
+    const el = document.createElement('div');
+    el.innerHTML = '<span class="job-pct"></span><span class="job-bar"><i></i></span>';
+    const id = await upload({ file, el, tags: data.tags || [], extra: { fiche: { uid: data.uid, type: data.type } } });
+    ficheCache.set(id, data);
+    if (prev?.pub) await api(`/api/files/${id}`, { method: 'PATCH', body: JSON.stringify({ pub: true }) });
+    if (prev) await api(`/api/files/${prev.rid}`, { method: 'DELETE' }).catch(() => {});
+    fdirty = false;
+    await refresh();
+    toast('Fiche enregistrée (chiffrée)');
+  } catch (err) { toast(`Échec : ${err.message}`); if (btn) { btn.disabled = false; btn.textContent = 'Enregistrer'; } }
+  finally { fsaving = false; drawFicheEditor(); }
+}
+async function pubFiche() {
+  const m = fiches.find((x) => x.uid === fcur?.uid); if (!m) return;
+  if (fdirty) return toast('Enregistre d\'abord tes modifications');
+  await api(`/api/files/${m.rid}`, { method: 'PATCH', body: JSON.stringify({ pub: !m.pub }) });
+  toast(m.pub ? 'Fiche redevenue privée' : 'Fiche publiée : visible par tous les connectés');
+  await refresh(); drawFicheEditor();
+}
+async function delFiche() {
+  const m = fiches.find((x) => x.uid === fcur?.uid); if (!m) return;
+  if (!confirm(`Supprimer définitivement la fiche « ${fcur.title} » ?`)) return;
+  await api(`/api/files/${m.rid}`, { method: 'DELETE' });
+  fcur = null; fdirty = false; toast('Fiche supprimée');
+  await refresh(); drawFicheEditor();
+}
+function exportFiche() {
+  const d = fcur, ty = ftype(d.type);
+  const md = [`# ${d.title || 'Sans titre'}`, d.subtitle ? `_${d.subtitle}_` : '', `Type : ${ty.label}`, '',
+    '## Informations', ...d.fields.filter((f) => f.v).map((f) => `- **${f.k}** : ${f.v}`), '',
+    d.notes ? `## Notes\n\n${d.notes}\n` : '', d.tags?.length ? `Tags : ${d.tags.map((t) => `#${t}`).join(' ')}\n` : '',
+    d.sources?.length ? `## Sources\n${d.sources.map((s) => `- ${s}`).join('\n')}\n` : '',
+    d.links?.length ? `## Liens\n${d.links.map((l) => `- ${l.rel || 'lié à'} : ${fiches.find((x) => x.uid === l.to)?.data.title || l.to}`).join('\n')}\n` : '',
+    `\n_Exporté d'AXHUB le ${new Date().toLocaleString('fr-FR')}_`].filter((x) => x !== '').join('\n');
+  saveBlob(new Blob([md], { type: 'text/markdown' }), `${(d.title || 'fiche').replace(/[\\/:*?"<>|]/g, '_')}.md`);
+}
+
+$('#fiche-type-f').innerHTML = `<option value="">tous les types</option>${Object.entries(FTYPES).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join('')}`;
+$('#fiche-q').addEventListener('input', () => drawFicheList());
+$('#fiche-type-f').addEventListener('change', () => { drawFicheList(); if (fview === 'map') drawMap(); });
+$('#fiche-list').addEventListener('click', (e) => { const b = e.target.closest('[data-fiche]'); if (b) openFiche(b.dataset.fiche); });
+$('#fiche-new').addEventListener('click', () => openFiche(null, newFiche()));
+document.querySelectorAll('[data-fview]').forEach((b) => b.addEventListener('click', () => setFView(b.dataset.fview)));
+function setFView(v) {
+  fview = v;
+  for (const b of document.querySelectorAll('[data-fview]')) b.setAttribute('aria-selected', String(b.dataset.fview === v));
+  $('#fiches-list-view').hidden = v !== 'list';
+  $('#fiche-map').hidden = v !== 'map';
+  if (v === 'map') drawMap();
+}
+
+// ---------- carte des liens (graphe à forces, en SVG) ----------
+const map = { nodes: [], edges: [], k: 1, tx: 0, ty: 0, raf: 0, drag: null, heat: 1 };
+function drawMap() {
+  const svg = $('#map-svg');
+  const t = $('#fiche-type-f').value;
+  const keep = fiches.filter((f) => !t || f.data.type === t);
+  const old = new Map(map.nodes.map((n) => [n.uid, n]));
+  const W = svg.clientWidth || 900, H = svg.clientHeight || 560;
+  map.nodes = keep.map((f, i) => {
+    const o = old.get(f.uid);
+    const a = (i / Math.max(1, keep.length)) * Math.PI * 2;
+    return { uid: f.uid, f, x: o?.x ?? W / 2 + Math.cos(a) * 160, y: o?.y ?? H / 2 + Math.sin(a) * 160, vx: 0, vy: 0 };
+  });
+  const idx = new Map(map.nodes.map((n, i) => [n.uid, i]));
+  map.edges = [];
+  for (const n of map.nodes) for (const l of n.f.data.links || []) if (idx.has(l.to)) map.edges.push({ a: idx.get(n.uid), b: idx.get(l.to), rel: l.rel || '' });
+  $('#map-legend').innerHTML = Object.entries(FTYPES).filter(([k]) => keep.some((f) => f.data.type === k)).map(([, ty]) => `<span><i style="background:${ty.color}"></i>${ty.label}</span>`).join('');
+  svg.innerHTML = keep.length ? `<g class="map-root"><g class="map-edges"></g><g class="map-nodes"></g></g>` : '<text x="50%" y="50%" text-anchor="middle" fill="#a98b90" font-size="14">Aucune fiche à afficher. Crée des fiches et lie-les entre elles.</text>';
+  if (!keep.length) return;
+  const eg = svg.querySelector('.map-edges'), ng = svg.querySelector('.map-nodes');
+  for (const e of map.edges) {
+    e.line = document.createElementNS(SVGNS, 'line'); e.line.setAttribute('class', 'map-edge'); eg.appendChild(e.line);
+    if (e.rel) { e.text = document.createElementNS(SVGNS, 'text'); e.text.setAttribute('class', 'map-rel'); e.text.textContent = e.rel; eg.appendChild(e.text); }
+  }
+  for (const n of map.nodes) {
+    const ty = ftype(n.f.data.type);
+    const g = document.createElementNS(SVGNS, 'g');
+    g.setAttribute('class', 'map-node'); g.dataset.uid = n.uid;
+    const deg = map.edges.filter((e) => map.nodes[e.a] === n || map.nodes[e.b] === n).length;
+    n.r = 18 + Math.min(14, deg * 3);
+    g.innerHTML = `<circle class="halo" r="${n.r + 8}" fill="${ty.color}" fill-opacity=".12"/><circle r="${n.r}" fill="#160509" stroke="${ty.color}" stroke-width="2.5"/><text class="ini" text-anchor="middle" dy=".35em" fill="${ty.color}">${esc(initials(n.f.data))}</text><text class="lbl" text-anchor="middle" y="${n.r + 18}">${esc((n.f.data.title || 'Sans titre').slice(0, 28))}</text>`;
+    ng.appendChild(g); n.g = g;
+  }
+  map.heat = 1;
+  cancelAnimationFrame(map.raf);
+  map.raf = requestAnimationFrame(mapTick);
+}
+function mapTick() {
+  const svg = $('#map-svg');
+  if ($('#fiche-map').hidden || !svg.isConnected) return;
+  const W = svg.clientWidth || 900, H = svg.clientHeight || 560, N = map.nodes;
+  if (map.heat > 0.02) {
+    for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
+      const a = N[i], b = N[j]; let dx = b.x - a.x, dy = b.y - a.y; const d2 = dx * dx + dy * dy + 0.01, d = Math.sqrt(d2);
+      const f = 2600 / d2; dx /= d; dy /= d;
+      a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
+    }
+    for (const e of map.edges) {
+      const a = N[e.a], b = N[e.b]; const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+      const f = (d - 210) * 0.012; a.vx += (dx / d) * f; a.vy += (dy / d) * f; b.vx -= (dx / d) * f; b.vy -= (dy / d) * f;
+    }
+    for (const n of N) {
+      n.vx += (W / 2 - n.x) * 0.0025; n.vy += (H / 2 - n.y) * 0.0025;
+      if (map.drag?.n === n) { n.vx = n.vy = 0; continue; }
+      n.x += Math.max(-12, Math.min(12, n.vx * map.heat)); n.y += Math.max(-12, Math.min(12, n.vy * map.heat));
+      n.vx *= 0.82; n.vy *= 0.82;
+    }
+    map.heat *= 0.992;
+  }
+  for (const e of map.edges) {
+    const a = N[e.a], b = N[e.b];
+    e.line.setAttribute('x1', a.x); e.line.setAttribute('y1', a.y); e.line.setAttribute('x2', b.x); e.line.setAttribute('y2', b.y);
+    if (e.text) { e.text.setAttribute('x', (a.x + b.x) / 2); e.text.setAttribute('y', (a.y + b.y) / 2 + 4); }
+  }
+  for (const n of N) n.g.setAttribute('transform', `translate(${n.x.toFixed(1)} ${n.y.toFixed(1)})`);
+  svg.querySelector('.map-root')?.setAttribute('transform', `translate(${map.tx} ${map.ty}) scale(${map.k})`);
+  map.raf = requestAnimationFrame(mapTick);
+}
+{
+  const svg = $('#map-svg');
+  const pt = (e) => ({ x: (e.offsetX - map.tx) / map.k, y: (e.offsetY - map.ty) / map.k });
+  svg.addEventListener('pointerdown', (e) => {
+    const g = e.target.closest('.map-node');
+    const n = g && map.nodes.find((x) => x.uid === g.dataset.uid);
+    map.drag = n ? { n, moved: false } : { pan: true, x: e.offsetX - map.tx, y: e.offsetY - map.ty };
+    svg.setPointerCapture(e.pointerId); map.heat = Math.max(map.heat, 0.4);
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (!map.drag) {
+      const g = e.target.closest('.map-node');
+      for (const n of map.nodes) n.g.classList.toggle('hl', !!g && (n.uid === g.dataset.uid || map.edges.some((ed) => (map.nodes[ed.a].uid === g.dataset.uid && map.nodes[ed.b] === n) || (map.nodes[ed.b].uid === g.dataset.uid && map.nodes[ed.a] === n))));
+      return;
+    }
+    if (map.drag.pan) { map.tx = e.offsetX - map.drag.x; map.ty = e.offsetY - map.drag.y; return; }
+    const p = pt(e); map.drag.n.x = p.x; map.drag.n.y = p.y; map.drag.moved = true; map.heat = Math.max(map.heat, 0.3);
+  });
+  svg.addEventListener('pointerup', () => {
+    const d = map.drag; map.drag = null;
+    if (d?.n && !d.moved) openFiche(d.n.uid);
+  });
+  svg.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const k = Math.min(3, Math.max(0.3, map.k * (e.deltaY < 0 ? 1.12 : 0.89)));
+    map.tx = e.offsetX - ((e.offsetX - map.tx) / map.k) * k; map.ty = e.offsetY - ((e.offsetY - map.ty) / map.k) * k; map.k = k;
+  }, { passive: false });
+}
+
+// ---------- recherche centrale ----------
+const DETECT = [
+  ['email', /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i, 'Email'],
+  ['ip', /^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-f:]+:[0-9a-f:]+$/i, 'Adresse IP'],
+  ['url', /^https?:\/\//i, 'URL'],
+  ['domaine', /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i, 'Domaine'],
+  ['telephone', /^\+?[\d\s().-]{8,}$/, 'Téléphone'],
+  ['pseudo', /^@?[\w.-]{2,32}$/, 'Pseudo'],
+  ['nom', /\s/, 'Nom / texte'],
+];
+const detect = (q) => DETECT.find(([, re]) => re.test(q)) || ['nom', null, 'Texte'];
+/** Outils proposés selon le type : [id outil, valeurs pré-remplies]. */
+function toolsFor(kind, q) {
+  const host = (() => { try { return new URL(q).host; } catch { return q; } })();
+  const user = q.replace(/^@/, '');
+  return {
+    email: [['email', { q }], ['user', { q: q.split('@')[0] }], ['dorks', { exact: q }], ['dns', { q: q.split('@')[1] }]],
+    ip: [['ip', { q }], ['whois', { q }]],
+    url: [['wayback', { q }], ['dns', { q: host }], ['whois', { q: host }], ['revimg', { q }]],
+    domaine: [['dns', { q }], ['whois', { q }], ['subs', { q }], ['wayback', { q }], ['email', { q: `contact@${q}` }]],
+    telephone: [['dorks', { exact: q.replace(/[\s().-]/g, '') }], ['dorks', { exact: q }]],
+    pseudo: [['user', { q: user }], ['dorks', { exact: user }]],
+    nom: [['dorks', { exact: q }], ['user', { q: q.toLowerCase().replace(/\s+/g, '') }]],
+  }[kind] || [];
+}
+$('#omni-ex').innerHTML = ['exemple.com', '8.8.8.8', 'contact@exemple.com', '@pseudo'].map((x) => `<button class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('');
+$('#omni-ex').addEventListener('click', (e) => { const b = e.target.closest('[data-ex]'); if (b) { $('#omni').value = b.dataset.ex; omniSearch(); } });
+$('#omni').addEventListener('input', () => {
+  const q = $('#omni').value.trim(), t = $('#omni-type');
+  t.hidden = !q; if (q) t.textContent = detect(q)[2];
+});
+$('#omni-form').addEventListener('submit', (e) => { e.preventDefault(); omniSearch(); });
+
+function omniSearch() {
+  const q = $('#omni').value.trim();
+  if (!q) return;
+  const [kind, , label] = detect(q);
+  $('#omni-type').hidden = false; $('#omni-type').textContent = label;
+  $('#omni-results').hidden = false;
+  const words = norm(q.replace(/^@/, '')).split(/\s+/).filter(Boolean);
+  const fm = fiches.filter((f) => words.every((w) => ficheText(f.data).includes(w)));
+  $('#res-fiches').innerHTML = fm.slice(0, 8).map((f) => resFiche(f)).join('') || '<p class="muted">Aucune fiche ne correspond.</p>';
+  const fl = files.filter((x) => !isFiche(x) && words.every((w) => norm(`${x.name} ${(x.tags || []).join(' ')}`).includes(w)));
+  $('#res-files').innerHTML = fl.slice(0, 8).map((x) => resFile(x)).join('') || '<p class="muted">Aucun fichier ne correspond.</p>';
+  $('#res-new-fiche').dataset.q = q; $('#res-new-fiche').dataset.kind = kind;
+  const allowed = (id) => { const i = TOOLS.findIndex((t) => t.id === id); return me?.tools == null || i < me.tools; };
+  $('#res-tools').innerHTML = toolsFor(kind, q).map(([id, vals], i) => {
+    const t = TOOLS.find((x) => x.id === id); if (!t) return '';
+    const shown = Object.values(vals).join(' ');
+    return `<article class="res-tool${allowed(id) ? '' : ' locked'}" data-rt="${i}">
+      <div class="rt-head"><b>${esc(t.title)}</b><code>${esc(shown)}</code>${allowed(id) ? `<button class="btn small" data-run="${i}">lancer</button>` : '<span class="lockpill">🔒 Pro</span>'}</div>
+      <div class="out" aria-live="polite"></div>
+    </article>`;
+  }).join('') || '<p class="muted">Pas d\'outil automatique pour ce type : essaie l\'onglet OSINT.</p>';
+  $('#res-tools').dataset.kind = kind; $('#res-tools').dataset.q = q;
+  drawOsintUsage();
+  $('#omni-results').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+}
+const resFiche = (f) => `<button class="res-item" data-open-fiche="${esc(f.uid)}"><span class="fi-ava sm" style="--c:${ftype(f.data.type).color}">${esc(initials(f.data))}</span><span><b>${esc(f.data.title || 'Sans titre')}</b><small>${esc(ftype(f.data.type).label)}${f.pub ? ' · 🌐' : ''}</small></span></button>`;
+const resFile = (x) => `<button class="res-item" data-open-file="${x.id}"><span class="cat">${CATEGORIES[categoryOf(x)].tag}</span><span><b>${esc(x.name)}</b><small>${formatSize(x.size)} · ${fmtDate(x.created)}</small></span></button>`;
+
+async function runResTool(i) {
+  const art = $(`#res-tools [data-rt="${i}"]`); if (!art || art.classList.contains('locked')) return;
+  const [id, vals] = toolsFor($('#res-tools').dataset.kind, $('#res-tools').dataset.q)[i];
+  const t = TOOLS.find((x) => x.id === id), out = art.querySelector('.out');
+  const full = Object.fromEntries(t.inputs.map((inp) => [inp.name, vals[inp.name] ?? '']));
+  out.innerHTML = '<p class="muted blink">&gt; requête en cours…</p>';
+  try {
+    const u = await api('/api/usage/osint', { method: 'POST' });
+    if (me) { me.osint.used = u.used; drawOsintUsage(); }
+    out.innerHTML = await t.run(full);
+  } catch (err) { out.innerHTML = `<p class="err">&gt; ${esc(err.message)}</p>`; }
+}
+$('#res-tools').addEventListener('click', (e) => { const b = e.target.closest('[data-run]'); if (b) runResTool(+b.dataset.run); });
+$('#res-run-all').addEventListener('click', async () => { for (const b of document.querySelectorAll('#res-tools [data-run]')) await runResTool(+b.dataset.run); });
+$('#res-new-fiche').addEventListener('click', (e) => {
+  const q = e.target.dataset.q, kind = e.target.dataset.kind;
+  const type = { email: 'email', ip: 'domaine', url: 'domaine', domaine: 'domaine', telephone: 'telephone', pseudo: 'pseudo' }[kind] || 'personne';
+  const seed = newFiche({ type, title: q.replace(/^@/, '') });
+  if (kind === 'email') seed.fields.unshift({ k: 'Email', v: q });
+  if (kind === 'telephone') seed.fields.unshift({ k: 'Numéro', v: q });
+  setTab('fiches'); openFiche(null, seed); fdirty = true; drawFicheEditor();
+});
+document.querySelector('#tab-home').addEventListener('click', (e) => {
+  const f = e.target.closest('[data-open-fiche]'); if (f) { setTab('fiches'); return openFiche(f.dataset.openFiche); }
+  const x = e.target.closest('[data-open-file]'); if (x) return openPreview(Number(x.dataset.openFile));
+  const t = e.target.closest('[data-goto-tab]'); if (t) return setTab(t.dataset.gotoTab);
+  if (e.target.closest('[data-open-chat]')) document.querySelector('.chat-fab')?.click();
+});
+function drawRecent() {
+  $('#recent-fiches').innerHTML = fiches.slice(0, 5).map(resFiche).join('') || '<p class="muted">Pas encore de fiche.</p>';
+  const fl = files.filter((x) => !isFiche(x)).sort((a, b) => new Date(b.created) - new Date(a.created));
+  $('#recent-files').innerHTML = fl.slice(0, 5).map(resFile).join('') || '<p class="muted">Pas encore de fichier.</p>';
+  $('#mod-files').textContent = `${fl.length} fichier${fl.length > 1 ? 's' : ''} chiffré${fl.length > 1 ? 's' : ''}`;
 }
 
 // ---------- applications ----------

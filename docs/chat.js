@@ -22,9 +22,12 @@ export function initChat({ API, api, getSession, toast }) {
   const root = h('div', 'chat');
   root.innerHTML = `
     <button class="chat-fab" type="button" aria-label="Ouvrir le chat" aria-expanded="false">
-      <span class="logo-eye" aria-hidden="true"><i></i></span><b class="chat-badge" hidden></b>
+      <svg class="fab-ico fab-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 17H10l-4.5 3.5V17H5A1.5 1.5 0 0 1 3.5 15.5V7A1.5 1.5 0 0 1 5 5.5z"/><circle cx="8.5" cy="11.3" r="1.1"/><circle cx="12" cy="11.3" r="1.1"/><circle cx="15.5" cy="11.3" r="1.1"/></svg>
+      <svg class="fab-ico fab-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      <span class="fab-label">Chat</span><b class="chat-badge" hidden></b>
     </button>
     <section class="chat-panel" role="dialog" aria-label="Chat pair à pair" hidden>
+      <div class="chat-title"><b>Chat</b><span>pair à pair · rien n'est stocké</span></div>
       <header class="chat-head">
         <div class="chat-tabs" role="tablist"></div>
         <button class="chat-x" type="button" aria-label="Fermer le chat">×</button>
