@@ -1,8 +1,10 @@
 // Matrix Vault — Cloudflare Worker : API du site (le bot Discord tourne à part, voir bot/).
 import {
   HttpError, checkAdmin, checkCode, checkFileLink, checkSession, completeFile, createFile, createVault, deleteFile, getVault,
-  downloadFile, fileLink, listFiles, makeSession, refreshSession, updateFile, uploadPart,
+  checkRoom, downloadFile, fileLink, listFiles, makeRoom, makeSession, refreshSession, updateFile, uploadPart,
 } from './core.js';
+
+export { ChatRoom } from './chat.js';
 
 function cors(env) {
   return {
@@ -63,11 +65,31 @@ async function route(request, env, ctx) {
     return downloadFile(env, ctx, r[1], { inline: url.searchParams.has('inline'), rangeHeader: request.headers.get('range') });
   }
 
+  // Chat P2P : WebSocket de signalisation. Salon « coffre » = session exigée ; salon d'invitation = lien signé.
+  if (m === 'GET' && p === '/api/chat') {
+    if (request.headers.get('Upgrade') !== 'websocket') throw new HttpError(426, 'WebSocket attendu');
+    const origin = request.headers.get('Origin');
+    if (origin && origin !== env.ALLOWED_ORIGIN) throw new HttpError(403, 'Origine refusée');
+    if (!env.ROOMS) throw new HttpError(501, 'Chat non configuré (Durable Object ROOMS absent de wrangler.toml)');
+    const q = url.searchParams;
+    let name;
+    if (q.get('room') === 'vault') {
+      if (!(await checkSession(env, q.get('t')))) throw new HttpError(401, 'Session expirée');
+      name = 'vault';
+    } else {
+      const id = await checkRoom(env, q.get('room'));
+      if (!id) throw new HttpError(404, 'Lien d\'invitation invalide ou expiré');
+      name = `room:${id}`;
+    }
+    return env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(request);
+  }
+
   // Tout le reste exige une session (site) ou le jeton admin (bot).
   const auth = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
   const isAdmin = await checkAdmin(env, auth);
   if (!isAdmin && !(await checkSession(env, auth))) throw new HttpError(401, 'Session expirée');
 
+  if (m === 'POST' && p === '/api/chat/rooms') return json(await makeRoom(env));
   if (m === 'GET' && p === '/api/vault') return json(await getVault(env));
   if (m === 'POST' && p === '/api/vault') return json(await createVault(env, await request.json().catch(() => null)));
   if (m === 'GET' && p === '/api/files') return json(await listFiles(env));
@@ -92,6 +114,7 @@ export default {
     let res;
     try {
       res = await route(request, env, ctx);
+      if (res.status === 101) return res; // WebSocket : renvoyé tel quel
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status >= 500) console.error(e);

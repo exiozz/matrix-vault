@@ -2,6 +2,15 @@ name = "matrix-vault"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 
+# Chat P2P : relais de signalisation (gratuit, offre Free de Cloudflare)
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "ChatRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatRoom"]
+
 [vars]
 GH_REPO = "exiozz/vault-data"
 ALLOWED_ORIGIN = "https://exiozz.github.io"

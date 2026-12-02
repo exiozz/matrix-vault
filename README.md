@@ -1,4 +1,4 @@
-# VAULT_
+# AXHUB_
 
 Coffre de fichiers perso gratuit et **chiffré de bout en bout**. On y entre avec deux clés :
 
@@ -63,6 +63,15 @@ assert code_for("test", 12345) == "zyAqEAc!c=Y=A6y&!wYwJrR3?qq!rR"  # vecteur de
 
 Dans le MP, envoie le code **dans un bloc de code** (sinon Discord interprète certains symboles comme du formatage) :
 `` f"```\n{code}\n```" ``. Sur le site, il suffit de coller le MP entier : le code est extrait tout seul et la connexion part automatiquement.
+
+## Chat pair à pair
+
+Bulle en bas à droite, sur toutes les pages.
+- **salon « coffre »** : les personnes connectées au coffre (même phrase secrète) se parlent entre elles.
+- **+ lien d'invitation** : crée un salon et copie un lien valable 7 jours. La personne qui l'ouvre discute avec toi **sans code Discord et sans accès aux fichiers**. La clé du salon est après le `#` du lien : elle n'est jamais envoyée au serveur.
+
+Les messages passent en direct entre navigateurs (WebRTC) et ne sont stockés nulle part. Le Worker (Durable Object `ChatRoom`) ne fait que présenter les navigateurs entre eux. Ces échanges sont chiffrés avec la clé du salon, donc il ne peut ni les lire ni s'interposer. 8 personnes maximum par salon.
+À savoir : en pair à pair, les personnes du salon voient ton adresse IP. Sur certains réseaux très fermés (entreprise, 4G avec CGNAT strict), la connexion directe peut échouer : il n'y a pas de serveur relais (TURN).
 
 ## Session
 

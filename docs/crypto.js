@@ -1,7 +1,8 @@
 // Chiffrement de bout en bout, dans le navigateur (Web Crypto). Rien de lisible ne sort du navigateur :
 // GitHub, le Worker et le bot ne voient que des octets aléatoires (contenu, nom, type, tags, taille réelle).
 //
-// Clé maître   = PBKDF2-SHA256(phrase secrète, sel du coffre, ITER) — jamais stockée, jamais envoyée.
+// Clé maître   = 256 premiers bits de PBKDF2-SHA256(phrase secrète, sel du coffre, ITER, 512 bits) — jamais
+//                stockée, jamais envoyée. Les 256 bits suivants = clé du salon de chat « coffre ».
 // Clé fichier  = 256 bits aléatoires par fichier, stockée chiffrée par la clé maître (champ k).
 // Métadonnées  = { name, type, tags, size } chiffrées par la clé fichier (champ m).
 // Contenu      = fichier + bourrage (la taille stockée ne trahit pas la taille réelle), découpé en blocs
@@ -35,9 +36,12 @@ export const storedSize = (realSize) => { const p = paddedSize(realSize); return
 // ---------- coffre (clé maître) ----------
 
 async function master(pass, salt, iter) {
-  const base = await crypto.subtle.importKey('raw', te.encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64url(salt), iterations: iter },
-    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const base = await crypto.subtle.importKey('raw', te.encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64url(salt), iterations: iter }, base, 512));
+  const imp = (b) => crypto.subtle.importKey('raw', b, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const [key, chat] = await Promise.all([imp(bits.slice(0, 32)), imp(bits.slice(32))]);
+  bits.fill(0);
+  return { key, chat };
 }
 
 async function seal(key, bytes, aad) {
@@ -54,16 +58,22 @@ async function open(key, b64, aad) {
 /** Première utilisation : crée la configuration du coffre (publique, ne révèle rien). */
 export async function createVault(pass) {
   const cfg = { v: 2, iter: ITER, salt: b64url(rand(16)) };
-  const key = await master(pass, cfg.salt, cfg.iter);
+  const { key, chat } = await master(pass, cfg.salt, cfg.iter);
   cfg.check = await seal(key, te.encode('matrix-vault'), 'mv2:check');
-  return { cfg, key };
+  return { cfg, key, chat };
 }
 
-/** Déverrouille le coffre ; null si la phrase est fausse. */
+/** Déverrouille le coffre : { key, chat }, ou null si la phrase est fausse. */
 export async function unlockVault(pass, cfg) {
-  const key = await master(pass, cfg.salt, cfg.iter);
-  try { await open(key, cfg.check, 'mv2:check'); return key; } catch { return null; }
+  const keys = await master(pass, cfg.salt, cfg.iter);
+  try { await open(keys.key, cfg.check, 'mv2:check'); return keys; } catch { return null; }
 }
+
+// ---------- chat ----------
+export const newRoomKey = () => b64url(rand(32));
+export const importRoomKey = (b64) => crypto.subtle.importKey('raw', unb64url(b64), 'AES-GCM', false, ['encrypt', 'decrypt']);
+export const sealJson = (key, obj) => seal(key, te.encode(JSON.stringify(obj)), 'mv2:chat');
+export const openJson = async (key, b64) => JSON.parse(td.decode(await open(key, b64, 'mv2:chat')));
 
 // ---------- fichiers ----------
 

@@ -1,5 +1,6 @@
 import { CATEGORIES, HELP, SORTS, categoryOf, cleanTags, extOf, formatSize, runQuery } from './search.js';
 import { DIRECTORY, TOOLS } from './osint.js';
+import { initChat } from './chat.js';
 import { createVault, decryptStream, encryptRange, newFileKey, openFileKey, openMeta, sealMeta, storedSize, unlockVault } from './crypto.js';
 
 const API = String(window.VAULT_API || '').replace(/\/+$/, '');
@@ -251,6 +252,7 @@ function logout(msg) {
 
 // Verrouille le coffre : oublie la clé maître et tout ce qui a été déchiffré (la session reste ouverte).
 function lockVault() {
+  chatVault(null);
   mkey = null; files = []; rawJson = ''; keyCache.clear(); queue.length = 0;
   if (pv.open) closePreview();
   $('#list').innerHTML = ''; $('#queue').innerHTML = ''; $('#legacy').hidden = true;
@@ -373,14 +375,14 @@ $('#unlock-form').addEventListener('submit', async (e) => {
       if (p1.length < 16) throw new Error('16 caractères minimum.');
       if (p1 !== p2) throw new Error('Les deux saisies sont différentes.');
       setUMsg('> dérivation de la clé (600 000 itérations)…');
-      const { cfg, key } = await createVault(p1);
+      const { cfg, key, chat } = await createVault(p1);
       await api('/api/vault', { method: 'POST', body: JSON.stringify(cfg) });
-      mkey = key; vaultCfg = cfg;
+      mkey = key; vaultCfg = cfg; chatVault(chat);
     } else {
       setUMsg('> dérivation de la clé (600 000 itérations)…');
-      const key = await unlockVault(p1, vaultCfg);
-      if (!key) throw new Error('Phrase secrète incorrecte.');
-      mkey = key;
+      const keys = await unlockVault(p1, vaultCfg);
+      if (!keys) throw new Error('Phrase secrète incorrecte.');
+      mkey = keys.key; chatVault(keys.chat);
     }
     $('#up-1').value = ''; $('#up-2').value = ''; setUMsg('');
     eyeMood('happy');
@@ -1019,6 +1021,10 @@ function initOsint() {
   $('#dir-search').addEventListener('input', renderDir);
   renderDir();
 }
+
+// ---------- chat pair à pair ----------
+const chat = initChat({ API, api, getSession: () => session, toast });
+function chatVault(key) { chat.setVaultKey(key); }
 
 // ---------- démarrage ----------
 tick();

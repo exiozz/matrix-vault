@@ -116,6 +116,20 @@ export async function fileLink(env, origin, id) {
 }
 export const checkFileLink = (env, id, token) => verify(env, `dl:${id}`, token);
 
+// ---------- salons de chat sur invitation ----------
+const ROOM_TTL = 7 * 24 * 60 * 60;
+/** Crée un salon : `${id}.${exp}.${sig}`. Seul le propriétaire (session) peut en créer ; le lien vaut 7 jours. */
+export async function makeRoom(env) {
+  const id = b64url(crypto.getRandomValues(new Uint8Array(12)));
+  const { token, exp } = await sign(env, `room:${id}`, ROOM_TTL);
+  return { room: `${id}.${token}`, exp };
+}
+/** Renvoie l'id du salon si le jeton est valide. */
+export async function checkRoom(env, room) {
+  const m = /^([A-Za-z0-9_-]{16})\.(\d+\.[A-Za-z0-9_-]+)$/.exec(String(room || ''));
+  return m && (await verify(env, `room:${m[1]}`, m[2])) ? m[1] : null;
+}
+
 // ---------- GitHub ----------
 
 function ghHeaders(env, extra = {}) {
@@ -129,7 +143,7 @@ function ghHeaders(env, extra = {}) {
 }
 
 async function gh(env, path, init = {}) {
-  const res = await fetch(`https://api.github.com/repos/${env.GH_REPO}${path}`, { ...init, headers: ghHeaders(env, init.headers) });
+  const res = await fetch(`${env.GH_API || 'https://api.github.com'}/repos/${env.GH_REPO}${path}`, { ...init, headers: ghHeaders(env, init.headers) });
   if (!res.ok) throw new HttpError(res.status === 404 ? 404 : 502, `GitHub ${res.status}: ${await res.text()}`);
   return res.status === 204 ? null : res.json();
 }
@@ -234,7 +248,7 @@ export async function uploadPart(env, id, i, request) {
 
   const { readable, writable } = new FixedLengthStream(expected);
   const pipe = request.body.pipeTo(writable);
-  const res = await fetch(`https://uploads.github.com/repos/${env.GH_REPO}/releases/${id}/assets?name=${partName(i)}`, {
+  const res = await fetch(`${env.GH_UPLOADS || 'https://uploads.github.com'}/repos/${env.GH_REPO}/releases/${id}/assets?name=${partName(i)}`, {
     method: 'POST',
     headers: ghHeaders(env, { 'Content-Type': 'application/octet-stream' }),
     body: readable,
@@ -312,7 +326,7 @@ function inlineType(meta) {
 /** Lit un morceau entier ou une plage [from, to] via l'URL signée de GitHub. */
 async function fetchPart(env, asset, from, to, whole) {
   const range = whole ? {} : { Range: `bytes=${from}-${to}` };
-  const r1 = await fetch(`https://api.github.com/repos/${env.GH_REPO}/releases/assets/${asset.id}`, {
+  const r1 = await fetch(`${env.GH_API || 'https://api.github.com'}/repos/${env.GH_REPO}/releases/assets/${asset.id}`, {
     headers: ghHeaders(env, { Accept: 'application/octet-stream', ...range }),
     redirect: 'manual',
   });
