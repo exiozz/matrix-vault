@@ -1149,3 +1149,11 @@ button.row-name:hover { text-shadow: none; }
   .side .tabs button[aria-selected=true]::after { left: 12px; right: 12px; }
   .side-acct .acct span { display: none; }
 }
+
+/* yeux v6 */
+.me-white { fill: #0b0b0d; }
+.me-lid { fill: none; stroke: #f4f4f6; stroke-width: 2; stroke-linecap: round; }
+.me-low { fill: none; stroke: #fff; stroke-opacity: .45; stroke-width: 1; stroke-linecap: round; }
+.eye { width: min(340px, 74vw); filter: drop-shadow(0 18px 40px rgba(0,0,0,.6)); }
+.eye.angry .e-lidband { fill: var(--fg); }
+.eye.angry .e-rim-low { stroke: var(--fg); stroke-opacity: .8; }

@@ -98,24 +98,35 @@ const eye = {
   lastMove: performance.now(), idleAt: 0,
 };
 const E = (sel) => eyeSvg.querySelector(sel);
-const CX = 220, CY = 220, L = 66, R = 374; // coins de l'œil
+const CX = 220, CY = 220, L = 60, R = 380; // coins de l'œil
+const YL = CY + 7, YR = CY - 3;                // coin intérieur un peu plus bas : forme plus naturelle
 
-/** Contour de l'œil : paupière supérieure (plus bombée) et inférieure, selon l'ouverture. */
-function lidPoints(open) {
-  const up = 116 * open, low = 84 * Math.max(open, 0.08);
-  return { up, low };
+/** Points de contrôle des paupières selon l'ouverture (0 fermé, 1 ouvert). */
+function lids(open) {
+  const up = 112 * open, low = 74 * Math.max(open, 0.06);
+  return {
+    up, low,
+    upper: [[L, YL], [L + 78, CY - up * 1.06], [R - 112, CY - up], [R, YR]],
+    lower: [[R, YR], [R - 96, CY + low], [L + 92, CY + low * 0.96], [L, YL]],
+  };
 }
+const lidPoints = (open) => lids(open);
+const P2 = (p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
 function shapePath(open) {
-  const { up, low } = lidPoints(open);
-  return `M${L} ${CY} C ${L + 70} ${CY - up}, ${R - 92} ${CY - up}, ${R} ${CY} C ${R - 80} ${CY + low}, ${L + 76} ${CY + low}, ${L} ${CY} Z`;
+  const { upper: u, lower: w } = lids(open);
+  return `M${P2(u[0])} C ${P2(u[1])}, ${P2(u[2])}, ${P2(u[3])} C ${P2(w[1])}, ${P2(w[2])}, ${P2(w[3])} Z`;
 }
-const upperPath = (open, dy = 0) => { const { up } = lidPoints(open); return `M${L} ${CY + dy} C ${L + 70} ${CY - up + dy}, ${R - 92} ${CY - up + dy}, ${R} ${CY + dy}`; };
-const lowerPath = (open) => { const { low } = lidPoints(open); return `M${L} ${CY} C ${L + 76} ${CY + low}, ${R - 80} ${CY + low}, ${R} ${CY}`; };
-/** Point de la courbe de Bézier supérieure à t∈[0,1]. */
+const upperPath = (open, dy = 0) => { const u = lids(open).upper.map(([x, y]) => [x, y + dy]); return `M${P2(u[0])} C ${P2(u[1])}, ${P2(u[2])}, ${P2(u[3])}`; };
+const lowerPath = (open) => { const w = lids(open).lower; return `M${P2(w[0])} C ${P2(w[1])}, ${P2(w[2])}, ${P2(w[3])}`; };
+/** Trait de paupière plein, épais au milieu et effilé vers les coins. */
+function lidBand(open, th) {
+  const u = lids(open).upper;
+  const o1 = [u[1][0], u[1][1] - th], o2 = [u[2][0], u[2][1] - th * 1.15];
+  return `M${P2(u[0])} C ${P2(o1)}, ${P2(o2)}, ${P2(u[3])} C ${P2(u[2])}, ${P2(u[1])}, ${P2(u[0])} Z`;
+}
+/** Point de la paupière supérieure à t∈[0,1] (pour les cils, s'il y en a). */
 function upperAt(open, t) {
-  const { up } = lidPoints(open);
-  const p = [[L, CY], [L + 70, CY - up], [R - 92, CY - up], [R, CY]];
-  const m = 1 - t;
+  const p = lids(open).upper, m = 1 - t;
   const x = m * m * m * p[0][0] + 3 * m * m * t * p[1][0] + 3 * m * t * t * p[2][0] + t * t * t * p[3][0];
   const y = m * m * m * p[0][1] + 3 * m * m * t * p[1][1] + 3 * m * t * t * p[2][1] + t * t * t * p[3][1];
   const dx = 3 * m * m * (p[1][0] - p[0][0]) + 6 * m * t * (p[2][0] - p[1][0]) + 3 * t * t * (p[3][0] - p[2][0]);
@@ -130,14 +141,14 @@ function upperAt(open, t) {
     const a = (i / 120) * Math.PI * 2, long = i % 10 === 0, r1 = 192, r2 = long ? 182 : 188;
     ticks += `<line x1="${(CX + Math.cos(a) * r1).toFixed(1)}" y1="${(CY + Math.sin(a) * r1).toFixed(1)}" x2="${(CX + Math.cos(a) * r2).toFixed(1)}" y2="${(CY + Math.sin(a) * r2).toFixed(1)}" stroke="#fff" stroke-opacity="${long ? 0.45 : 0.14}" stroke-width="1"/>`;
   }
-  E('.e-ticks').innerHTML = ticks;
+  if (E('.e-ticks')) E('.e-ticks').innerHTML = ticks;
   let f = '';
   const rnd = (a, b) => a + Math.random() * (b - a);
-  for (let i = 0; i < 180; i++) {
-    const a = (i / 180) * Math.PI * 2 + rnd(-0.02, 0.02), r1 = rnd(26, 34), r2 = rnd(54, 72);
+  for (let i = 0; i < 260; i++) {
+    const a = (i / 260) * Math.PI * 2 + rnd(-0.02, 0.02), r1 = rnd(25, 31), r2 = rnd(44, 69);
     const bend = rnd(-0.08, 0.08);
     const mx = Math.cos(a + bend) * (r1 + r2) / 2, my = Math.sin(a + bend) * (r1 + r2) / 2;
-    f += `<path d="M${(Math.cos(a) * r1).toFixed(1)} ${(Math.sin(a) * r1).toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)} ${(Math.cos(a) * r2).toFixed(1)} ${(Math.sin(a) * r2).toFixed(1)}" stroke="#fff" stroke-opacity="${rnd(0.04, 0.16).toFixed(2)}" stroke-width="${rnd(0.4, 1).toFixed(1)}" fill="none"/>`;
+    f += `<path d="M${(Math.cos(a) * r1).toFixed(1)} ${(Math.sin(a) * r1).toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)} ${(Math.cos(a) * r2).toFixed(1)} ${(Math.sin(a) * r2).toFixed(1)}" stroke="${i % 4 ? '#fff' : '#9a9aa3'}" stroke-opacity="${rnd(0.05, 0.22).toFixed(2)}" stroke-width="${rnd(0.35, 0.9).toFixed(2)}" fill="none"/>`;
   }
   for (let i = 0; i < 14; i++) {
     const a = rnd(0, Math.PI * 2), r = rnd(40, 60);
@@ -146,7 +157,7 @@ function upperAt(open, t) {
   E('.e-fibers').innerHTML = f;
   let c = '';
   for (let i = 0; i <= 48; i++) {
-    const a = (i / 48) * Math.PI * 2, r = 36 + Math.sin(i * 1.7) * 2.5 + Math.random() * 1.5;
+    const a = (i / 48) * Math.PI * 2, r = 33 + Math.sin(i * 1.7) * 2 + Math.random() * 1.2;
     c += `${i ? 'L' : 'M'}${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)}`;
   }
   E('.e-collarette').setAttribute('d', c + 'Z');
@@ -164,11 +175,12 @@ function drawEye() {
   const d = shapePath(Math.max(o, 0.02));
   for (const el of eyeSvg.querySelectorAll('.e-shape')) el.setAttribute('d', d);
   E('.e-socket').setAttribute('d', shapePath(1.12)); // orbite, un peu plus grande que l'œil
-  E('.e-crease').setAttribute('d', upperPath(Math.max(o, 0.3) * 1.04 + 0.08, -30));
+  E('.e-crease').setAttribute('d', upperPath(Math.max(o, 0.3) * 1.02 + 0.1, -26));
+  E('.e-lidband').setAttribute('d', lidBand(Math.max(o, 0.02), 3 + 5 * Math.min(1, o)));
   E('.e-rim-up').setAttribute('d', upperPath(Math.max(o, 0.02)));
   E('.e-rim-glow').setAttribute('d', upperPath(Math.max(o, 0.02)));
   E('.e-rim-low').setAttribute('d', lowerPath(Math.max(o, 0.02)));
-  E('.e-lidshadow').setAttribute('y', CY - lidPoints(o).up * 0.78 - 8);
+  E('.e-lidshadow').setAttribute('y', CY - lidPoints(o).up * 0.8 - 6);
   for (const lh of lashes) {
     const p = upperAt(Math.max(o, 0.02), lh.t);
     const n = Math.hypot(p.dx, p.dy) || 1;
@@ -183,7 +195,7 @@ function drawEye() {
   }
   const sq = 1 - Math.abs(eye.x) / 420;
   E('.e-iris').setAttribute('transform', `translate(${(CX + eye.x).toFixed(2)} ${(CY + eye.y).toFixed(2)}) scale(${sq.toFixed(3)} 1)`);
-  E('.e-pupil').setAttribute('r', (25 * eye.dil).toFixed(2));
+  E('.e-pupil').setAttribute('r', (24 * eye.dil).toFixed(2));
 }
 
 function eyeFrame(now) {
