@@ -1108,3 +1108,44 @@ button.row-name:hover { text-shadow: none; }
 .eye.angry .e-rim-up, .eye.angry .e-rim-low { stroke: var(--fg); }
 .eye.happy { filter: drop-shadow(0 0 50px rgba(255,255,255,.18)); }
 @media (max-width: 600px) { .nav-right .pill { display: none; } .nav { padding: 14px 16px; } .hero { padding-top: 18px; } .lead { font-size: 15px; } }
+
+/* ---------- navigation connectée en haut (remplace la barre latérale) ---------- */
+#app { display: block; min-height: 100vh; }
+.side {
+  position: sticky; top: 0; z-index: 20; height: auto; width: 100%;
+  display: flex; flex-direction: row; align-items: center; gap: 28px;
+  padding: 0 clamp(16px, 4vw, 40px); min-height: 64px;
+  border-right: 0; border-bottom: 1px solid var(--line);
+  background: rgba(8,8,10,.78); backdrop-filter: blur(16px) saturate(1.2);
+}
+.side .brand { font-size: 17px; padding: 0; gap: 10px; flex-shrink: 0; }
+.side .tabs { flex-direction: row; align-items: stretch; gap: 2px; flex: 1; justify-content: center; align-self: stretch; padding: 0; border: 0; overflow-x: auto; scrollbar-width: none; }
+.side .tabs::-webkit-scrollbar { display: none; }
+.side .tabs button {
+  position: relative; width: auto; flex-shrink: 0; padding: 0 14px; border-radius: 0;
+  font: 500 14px/1 var(--font); color: var(--fg-dim); background: none; box-shadow: none;
+}
+.side .tabs button svg { display: none; }
+.side .tabs button span { display: inline !important; }
+.side .tabs button:hover { color: #fff; background: none; }
+.side .tabs button[aria-selected=true] { color: #fff; background: none; box-shadow: none; }
+.side .tabs button[aria-selected=true]::after { content: ''; position: absolute; left: 14px; right: 14px; bottom: -1px; height: 1.5px; background: #fff; border-radius: 1px; }
+.side-foot { margin: 0; display: flex; flex-direction: row; align-items: center; gap: 16px; flex-shrink: 0; }
+.side-acct { display: flex !important; flex-direction: row; align-items: center; gap: 10px; padding: 0; background: none !important; border: 0 !important; }
+.side-acct .acct span { font-size: 12px; }
+.side-acct .quota { display: none !important; }
+.side-sess { padding: 0; gap: 14px; }
+.side-sess .sess-left { display: none; }
+.main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 40px) 90px; }
+.topbar { padding-top: 34px; }
+.hello { font-size: 13px; }
+@media (max-width: 900px) {
+  .side { flex-wrap: wrap; gap: 0 12px; padding: 0 12px; }
+  .side .brand { font-size: 0; order: 1; min-height: 52px; }
+  .side .brand .mini-eye { width: 30px; }
+  .side-foot { order: 2; margin-left: auto; }
+  .side .tabs { order: 3; flex-basis: 100%; justify-content: flex-start; min-height: 44px; border-top: 1px solid var(--line); }
+  .side .tabs button { padding: 0 12px; font-size: 13px; }
+  .side .tabs button[aria-selected=true]::after { left: 12px; right: 12px; }
+  .side-acct .acct span { display: none; }
+}
