@@ -1266,7 +1266,11 @@ async function loadFiches() {
       try {
         data = JSON.parse(new TextDecoder().decode(await (await decryptToBlob(x)).arrayBuffer()));
         ficheCache.set(x.id, data);
-      } catch { return null; }
+      } catch (err) {
+        // illisible (réseau, serveur…) : on l'affiche avec la raison plutôt que de la faire disparaître
+        return { rid: x.id, uid: `illisible-${x.id}`, mine: false, own: false, pub: !!x.pub, created: x.created, broken: String(err.message || err),
+          data: normFiche({ v: 1, uid: `illisible-${x.id}`, type: 'autre', title: x.meta?.name?.replace(/\.fiche$/, '') || `Fiche ${x.id}`, subtitle: '', fields: [], notes: '', updated: 0 }) };
+      }
     }
     return { rid: x.id, uid: data.uid, mine: x.mine || !!me?.owner, own: x.mine, pub: !!x.pub, created: x.created, data };
   }));
@@ -1291,7 +1295,7 @@ function drawFicheList() {
     const sub = f.data.subtitle || (f.data.fields || []).find((x) => x.v)?.v || '';
     return `<button class="fiche-item${fcur?.uid === f.uid ? ' on' : ''}" data-fiche="${esc(f.uid)}">
       <span class="fi-ava" style="--c:${ty.color}">${f.data.photo ? `<img src="${esc(f.data.photo)}" alt="">` : esc(initials(f.data))}</span>
-      <span class="fi-txt"><b>${esc(f.data.title || 'Sans titre')}</b><span>${esc(ty.label)}${sub ? ` · ${esc(sub)}` : ''}</span></span>
+      <span class="fi-txt"><b>${f.broken ? '⚠ ' : ''}${esc(f.data.title || 'Sans titre')}</b><span>${f.broken ? `illisible pour l'instant : ${esc(f.broken)}` : `${esc(ty.label)}${sub ? ` · ${esc(sub)}` : ''}`}</span></span>
       <span class="fi-meta">${f.pub ? '🌐' : ''}${(f.data.links || []).length ? `<i>${(f.data.links || []).length}↔</i>` : ''}</span>
     </button>`;
   }).join('') : `<p class="empty">${fiches.length ? 'Aucune fiche ne correspond.' : 'Aucune fiche pour l\'instant. Crée la première avec « + Nouvelle fiche ».'}</p>`;
@@ -1309,6 +1313,8 @@ function newFiche(seed = {}) {
 }
 
 function openFiche(uid, data = null) {
+  const bf = !data && fiches.find((x) => x.uid === uid && x.broken);
+  if (bf) { toast(`Fiche illisible pour l'instant (${bf.broken}). Recharge la page dans un moment.`); return; }
   if (fdirty && !confirm('Des modifications ne sont pas enregistrées. Les abandonner ?')) return;
   const f = data ? null : fiches.find((x) => x.uid === uid);
   fcur = data ? structuredClone(data) : f ? structuredClone(f.data) : null;
