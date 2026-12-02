@@ -1,5 +1,6 @@
 import { CATEGORIES, HELP, SORTS, categoryOf, cleanTags, extOf, formatSize, runQuery } from './search.js';
 import { DIRECTORY, TOOLS } from './osint.js';
+import { createVault, decryptStream, encryptRange, newFileKey, openFileKey, openMeta, sealMeta, storedSize, unlockVault } from './crypto.js';
 
 const API = String(window.VAULT_API || '').replace(/\/+$/, '');
 const WINDOW = 30 * 60; // doit matcher le Worker
@@ -10,104 +11,200 @@ const local = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 
-// ---------- pluie matrix réactive ----------
-// Souris : les colonnes proches accélèrent et s'illuminent. Clic : onde de glyphes.
-// Frappe / upload : regain d'énergie de toute la pluie. Désactivé si « réduire les animations ».
+// ---------- fond : constellation rouge réactive ----------
+// Souris : les points proches s'attirent et se relient au curseur. Clic : onde. Envoi en cours : tout accélère.
 const canvas = $('#rain');
 const g = canvas.getContext('2d');
-const glyphs = 'アカサタナハマヤラワガザダバパイキシチニヒミリギジヂビピウクスツヌフムユルグズブプエケセテネヘメレゲゼデベペオコソトノホモヨロゴゾドボポ0123456789ABCDEF<>/{}[]=+*';
-const glyph = () => glyphs[(Math.random() * glyphs.length) | 0];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const rain = { cols: [], fs: 16, mouse: { x: -1e4, y: -1e4 }, ripples: [], energy: 0, floor: 0 };
-const RADIUS = 140;
+const rain = { pts: [], marks: [], mouse: { x: -1e4, y: -1e4 }, ripples: [], energy: 0, floor: 0 };
 
 function resize() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
   canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  rain.fs = innerWidth < 640 ? 14 : 16;
-  rain.cols = Array.from({ length: Math.ceil(innerWidth / rain.fs) }, () => Math.random() * -innerHeight / rain.fs);
-  g.fillStyle = '#000'; g.fillRect(0, 0, innerWidth, innerHeight);
+  const n = Math.min(150, Math.floor((innerWidth * innerHeight) / 10000));
+  rain.pts = Array.from({ length: n }, () => ({
+    x: Math.random() * innerWidth, y: Math.random() * innerHeight,
+    vx: (Math.random() - 0.5) * 0.35, vy: (Math.random() - 0.5) * 0.35, r: Math.random() * 1.6 + 0.4,
+  }));
+  rain.marks = Array.from({ length: 10 }, () => ({ x: Math.random() * innerWidth, y: Math.random() * innerHeight, s: Math.random() * 5 + 3 }));
 }
 
 function frame() {
-  const { fs, cols, mouse } = rain;
-  g.fillStyle = 'rgba(0,0,0,0.08)';
-  g.fillRect(0, 0, innerWidth, innerHeight);
-  g.font = `${fs}px JetBrains Mono, monospace`;
-  const speed = 1 + Math.max(rain.energy, rain.floor);
-  for (let i = 0; i < cols.length; i++) {
-    const x = i * fs, y = cols[i] * fs;
-    const near = Math.max(0, 1 - Math.hypot(x - mouse.x, y - mouse.y) / RADIUS);
-    const colNear = Math.max(0, 1 - Math.abs(x - mouse.x) / RADIUS);
-    g.fillStyle = near > 0.15 || Math.random() > 0.975 ? '#e8ffee' : '#00ff41';
-    g.fillText(glyph(), x, y);
-    if (y > innerHeight && Math.random() > 0.975) cols[i] = 0;
-    cols[i] += speed + colNear * 1.5;
+  const { pts, mouse } = rain;
+  g.clearRect(0, 0, innerWidth, innerHeight);
+  const speed = 1 + Math.max(rain.energy, rain.floor) * 2;
+  for (const p of pts) {
+    const dx = mouse.x - p.x, dy = mouse.y - p.y, d = Math.hypot(dx, dy);
+    if (d < 180 && d > 1) { p.x += (dx / d) * 0.25; p.y += (dy / d) * 0.25; }
+    p.x += p.vx * speed; p.y += p.vy * speed;
+    if (p.x < -10) p.x = innerWidth + 10; if (p.x > innerWidth + 10) p.x = -10;
+    if (p.y < -10) p.y = innerHeight + 10; if (p.y > innerHeight + 10) p.y = -10;
   }
-  // halo de glyphes qui grésillent autour du curseur
-  if (mouse.x > -1e3) {
-    for (let k = 0; k < 6; k++) {
-      const a = Math.random() * Math.PI * 2, r = Math.random() * RADIUS * 0.6;
-      g.fillStyle = `rgba(0,255,65,${0.35 + Math.random() * 0.5})`;
-      g.fillText(glyph(), mouse.x + Math.cos(a) * r, mouse.y + Math.sin(a) * r);
+  g.lineWidth = 1;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    for (let j = i + 1; j < pts.length; j++) {
+      const b = pts[j], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d < 120) { g.strokeStyle = `rgba(255,48,72,${(1 - d / 120) * 0.22})`; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
     }
+    const dm = Math.hypot(a.x - mouse.x, a.y - mouse.y);
+    if (dm < 190) { g.strokeStyle = `rgba(255,90,110,${(1 - dm / 190) * 0.65})`; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(mouse.x, mouse.y); g.stroke(); }
   }
-  // ondes de clic
+  for (const p of pts) { g.fillStyle = 'rgba(255,70,95,.85)'; g.beginPath(); g.arc(p.x, p.y, p.r, 0, Math.PI * 2); g.fill(); }
+  // petits repères « + » comme sur un radar
+  g.strokeStyle = 'rgba(255,48,72,.35)';
+  for (const m of rain.marks) { g.beginPath(); g.moveTo(m.x - m.s, m.y); g.lineTo(m.x + m.s, m.y); g.moveTo(m.x, m.y - m.s); g.lineTo(m.x, m.y + m.s); g.stroke(); }
   rain.ripples = rain.ripples.filter((rp) => rp.r < rp.max);
   for (const rp of rain.ripples) {
-    rp.r += 16;
-    const alpha = 1 - rp.r / rp.max;
-    const n = Math.floor((2 * Math.PI * rp.r) / (fs * 1.6));
-    g.fillStyle = `rgba(200,255,215,${alpha})`;
-    for (let k = 0; k < n; k++) {
-      const a = (k / n) * Math.PI * 2;
-      g.fillText(glyph(), rp.x + Math.cos(a) * rp.r, rp.y + Math.sin(a) * rp.r);
-    }
+    rp.r += 14;
+    g.strokeStyle = `rgba(255,60,85,${(1 - rp.r / rp.max) * 0.8})`; g.lineWidth = 2;
+    g.beginPath(); g.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
   }
   rain.energy *= 0.94;
 }
 
 function pulse(x, y) {
   if (reduced) return;
-  rain.ripples.push({ x, y, r: 0, max: Math.max(innerWidth, innerHeight) * 0.6 });
-  // relance les colonnes touchées depuis le point de clic
-  const c = Math.round(x / rain.fs);
-  for (let i = c - 3; i <= c + 3; i++) if (rain.cols[i] !== undefined) rain.cols[i] = y / rain.fs;
+  rain.ripples.push({ x, y, r: 0, max: Math.max(innerWidth, innerHeight) * 0.5 });
+  for (const p of rain.pts) { const d = Math.hypot(p.x - x, p.y - y) || 1; if (d < 220) { p.x += ((p.x - x) / d) * 30; p.y += ((p.y - y) / d) * 30; } }
 }
 const kick = (n = 0.6) => { rain.energy = Math.min(rain.energy + n, 4); };
 
 resize();
 addEventListener('resize', resize);
-if (reduced) { for (let i = 0; i < 60; i++) frame(); }
+addEventListener('pointermove', (e) => {
+  rain.mouse.x = e.clientX; rain.mouse.y = e.clientY;
+  // les petits yeux (logo) regardent aussi la souris
+  const r = document.documentElement.style;
+  r.setProperty('--mx', ((e.clientX / innerWidth) * 2 - 1).toFixed(3));
+  r.setProperty('--my', ((e.clientY / innerHeight) * 2 - 1).toFixed(3));
+}, { passive: true });
+document.documentElement.addEventListener('pointerleave', () => { rain.mouse.x = rain.mouse.y = -1e4; });
+if (reduced) frame();
 else {
-  addEventListener('pointermove', (e) => { rain.mouse.x = e.clientX; rain.mouse.y = e.clientY; }, { passive: true });
-  document.documentElement.addEventListener('pointerleave', () => { rain.mouse.x = rain.mouse.y = -1e4; });
   addEventListener('pointerdown', (e) => pulse(e.clientX, e.clientY), { passive: true });
   addEventListener('keydown', () => kick(0.35));
   let last = 0;
-  const loop = (t) => { if (t - last > 40) { frame(); last = t; } requestAnimationFrame(loop); };
+  const loop = (t) => { if (t - last > 33) { frame(); last = t; } requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
 }
 
+// ---------- l'œil ----------
+// L'iris suit la souris (avec inertie), la pupille se rétracte quand on tape, s'élargit quand le code est
+// complet, l'œil cligne de temps en temps, rougit sur une erreur et s'illumine à l'ouverture du coffre.
+const eye = { el: $('.eye'), iris: $('.eye-iris'), pupil: $('.eye-pupil'), x: 0, y: 0, tx: 0, ty: 0, dil: 1, tdil: 1 };
+{
+  const fibers = $('.eye-fibers');
+  let html = '';
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * Math.PI * 2 + (Math.random() - 0.5) * 0.05;
+    const r1 = 24 + Math.random() * 6, r2 = 52 + Math.random() * 16;
+    html += `<line x1="${(Math.cos(a) * r1).toFixed(1)}" y1="${(Math.sin(a) * r1).toFixed(1)}" x2="${(Math.cos(a) * r2).toFixed(1)}" y2="${(Math.sin(a) * r2).toFixed(1)}" stroke="${i % 3 ? '#ffb070' : '#3a0008'}" stroke-opacity="${(0.25 + Math.random() * 0.45).toFixed(2)}" stroke-width="${(0.6 + Math.random()).toFixed(1)}"/>`;
+  }
+  fibers.innerHTML = html;
+}
+
+function eyeFrame() {
+  const r = eye.el.getBoundingClientRect();
+  if (r.width) {
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const mx = rain.mouse.x < -1e3 ? cx : rain.mouse.x, my = rain.mouse.y < -1e3 ? cy : rain.mouse.y;
+    const dx = mx - cx, dy = my - cy, d = Math.hypot(dx, dy) || 1;
+    const reach = Math.min(1, d / (r.width * 1.2));
+    eye.tx = (dx / d) * 58 * reach; eye.ty = (dy / d) * 30 * reach;
+    eye.x += (eye.tx - eye.x) * 0.14; eye.y += (eye.ty - eye.y) * 0.14;
+    eye.dil += (eye.tdil - eye.dil) * 0.12;
+    const squash = 1 - Math.abs(eye.x) / 400; // l'iris s'aplatit un peu sur les bords
+    eye.iris.setAttribute('transform', `translate(${(200 + eye.x).toFixed(2)} ${(200 + eye.y).toFixed(2)}) scale(${squash.toFixed(3)} 1)`);
+    eye.pupil.setAttribute('rx', (20 * eye.dil).toFixed(2));
+    eye.pupil.setAttribute('ry', (34 * Math.min(1.25, 0.7 + eye.dil * 0.3)).toFixed(2));
+  }
+  requestAnimationFrame(eyeFrame);
+}
+requestAnimationFrame(eyeFrame);
+
+function blink() {
+  if (!reduced && !document.hidden) { eye.el.classList.add('blink'); setTimeout(() => eye.el.classList.remove('blink'), 170); }
+  setTimeout(blink, 2500 + Math.random() * 5000);
+}
+setTimeout(blink, 1800);
+
+function eyeMood(mood) {
+  eye.el.classList.remove('angry', 'happy', 'scan');
+  void eye.el.getBoundingClientRect();
+  if (mood) eye.el.classList.add(mood);
+  if (mood === 'angry') { eye.tdil = 0.45; setTimeout(() => { eye.el.classList.remove('angry'); eye.tdil = 1; }, 1400); }
+  if (mood === 'happy') { eye.tdil = 1.6; setTimeout(() => { eye.el.classList.remove('happy'); eye.tdil = 1; }, 1600); }
+}
+addEventListener('pointerdown', (e) => { if (e.target.closest('.hero-right')) eyeMood('scan'); });
+
 // ---------- session ----------
+// « Rester connecté » : la session vit dans localStorage (partagée entre onglets), sinon dans
+// sessionStorage (oubliée à la fermeture de l'onglet). Le jeton est renouvelé tout seul tant que
+// le site est ouvert, jusqu'à 24 h après la saisie du code.
+const KEY = 'vault';
 const store = {
-  get() { try { return JSON.parse(sessionStorage.getItem('vault') || 'null'); } catch { return null; } },
-  set(v) { try { v ? sessionStorage.setItem('vault', JSON.stringify(v)) : sessionStorage.removeItem('vault'); } catch {} },
+  get() {
+    for (const s of [() => sessionStorage, () => localStorage]) {
+      try { const v = JSON.parse(s().getItem(KEY) || 'null'); if (v?.token) return v; } catch {}
+    }
+    return null;
+  },
+  set(v) {
+    try { sessionStorage.removeItem(KEY); } catch {}
+    try { localStorage.removeItem(KEY); } catch {}
+    if (!v) return;
+    try { (v.remember ? localStorage : sessionStorage).setItem(KEY, JSON.stringify(v)); } catch {}
+  },
 };
 let session = store.get();
-if (session && session.exp * 1000 < Date.now()) session = null;
+if (session && session.exp * 1000 < Date.now()) { session = null; store.set(null); }
+
+const NET_ERR = !API
+  ? 'Adresse du serveur absente : docs/config.js doit contenir l\'URL du Worker.'
+  : 'Serveur injoignable. Vérifie ta connexion ; si ça dure, le Worker est hors ligne, l\'URL de docs/config.js est fausse, ou ALLOWED_ORIGIN (wrangler.toml) ne correspond pas à l\'adresse de ce site.';
 
 async function api(path, opts = {}) {
-  const res = await fetch(API + path, {
-    ...opts,
-    headers: { ...(typeof opts.body === 'string' ? { 'Content-Type': 'application/json' } : {}), ...(session ? { Authorization: `Bearer ${session.token}` } : {}) },
-  });
+  let res;
+  try {
+    res = await fetch(API + path, {
+      ...opts,
+      headers: { ...(typeof opts.body === 'string' ? { 'Content-Type': 'application/json' } : {}), ...(session ? { Authorization: `Bearer ${session.token}` } : {}) },
+    });
+  } catch { throw new Error(NET_ERR); }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && session) logout('Session expirée — entre le nouveau code.');
+  if (res.status === 401 && session && !opts.noLogout) logout(data.error && !/^Session expirée$/.test(data.error) ? data.error : 'Session expirée — entre le nouveau code.');
   if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`);
   return data;
 }
+
+function saveSession(s, remember) {
+  session = { token: s.token, exp: s.exp, max: s.max || s.exp, remember: !!remember };
+  store.set(session);
+}
+
+// Renouvellement : 20 min avant l'expiration du jeton, si l'onglet est visible.
+let renewing = null;
+function renew() {
+  if (!session || renewing || document.hidden) return;
+  const left = session.exp - Math.floor(Date.now() / 1000);
+  if (left > 20 * 60 || session.exp >= session.max) return;
+  const token = session.token;
+  renewing = api('/api/session', { method: 'POST', noLogout: true })
+    .then((s) => { if (session?.token === token) saveSession(s, session.remember); })
+    .catch((err) => { if (/expir|terme/i.test(err.message) && session?.token === token && session.exp * 1000 < Date.now()) logout(err.message); })
+    .finally(() => { renewing = null; });
+}
+
+// Un autre onglet s'est connecté, a renouvelé ou s'est déconnecté.
+addEventListener('storage', (e) => {
+  if (e.key !== KEY) return;
+  const next = store.get();
+  if (!next && session?.remember) logout();
+  else if (next && (!session || next.token !== session.token)) { const was = !!session; session = next; if (!was) enter(); }
+  // (la phrase secrète, elle, n'est jamais partagée entre onglets)
+});
 
 const fmtClock = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.max(0, s % 60)).padStart(2, '0')}`;
 const fmtDate = (d) => new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: '2-digit' });
@@ -128,46 +225,178 @@ function tick() {
   if (session) {
     const left = session.exp - now;
     if (left <= 0) logout('Session expirée — entre le nouveau code.');
-    else $('#session-left').textContent = fmtClock(left);
+    else {
+      renew();
+      const total = Math.max(left, (session.max || session.exp) - now);
+      $('#session-left').textContent = total >= 3600 ? `${Math.floor(total / 3600)} h ${String(Math.floor((total % 3600) / 60)).padStart(2, '0')}` : fmtClock(total);
+      $('#session-left').title = session.exp < (session.max || 0) ? 'Prolongée automatiquement tant que le site est ouvert' : '';
+    }
   }
 }
 
 function show(which) {
-  $('#login').hidden = which !== 'login';
-  $('#app').hidden = which !== 'app';
+  for (const id of ['login', 'unlock', 'app']) $(`#${id}`).hidden = which !== id;
+  $('#gate').hidden = which === 'app';
   document.body.classList.toggle('in', which === 'app');
   if (which === 'login') setTimeout(() => $('#pw').focus(), 0);
 }
 
 function logout(msg) {
-  session = null; store.set(null); files = [];
-  $('#login-msg').textContent = msg || '';
-  $('#login-msg').classList.toggle('err', !!msg);
+  const was = session;
+  session = null; store.set(null);
+  lockVault();
+  setMsg(msg ? `> ${msg}` : was ? '> déconnecté.' : '', !!msg);
   show('login');
 }
 
-// ---------- login ----------
-$('#pw').addEventListener('input', (e) => {
-  const raw = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
-  e.target.value = raw.match(/.{1,4}/g)?.join('-') || '';
+// Verrouille le coffre : oublie la clé maître et tout ce qui a été déchiffré (la session reste ouverte).
+function lockVault() {
+  mkey = null; files = []; rawJson = ''; keyCache.clear(); queue.length = 0;
+  if (pv.open) closePreview();
+  $('#list').innerHTML = ''; $('#queue').innerHTML = ''; $('#legacy').hidden = true;
+}
+
+// ---------- login : code Discord ----------
+// 30 symboles parmi 66, sensible à la casse. Le plus simple : coller le MP du bot entier.
+const CODE_LEN = 30;
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!#$%&+=?@^';
+const pw = $('#pw');
+const remember = $('#remember');
+remember.checked = local.get('vault.remember', false);
+remember.addEventListener('change', () => local.set('vault.remember', remember.checked));
+
+function setMsg(text, err = false) { const m = $('#login-msg'); m.className = err ? 'msg err' : 'msg'; m.textContent = text; }
+const cleanCode = (s) => String(s).replace(/[\s`]/g, '');
+const badChars = (code) => [...new Set([...code].filter((c) => !CODE_ALPHABET.includes(c)))];
+
+/** Extrait le code d'un texte collé : bloc de code Discord, ou mot de 30 symboles valides. */
+function codeFromPaste(text) {
+  const t = String(text);
+  for (const m of t.matchAll(/`+\s*([^`]+?)\s*`+/g)) if (cleanCode(m[1]).length === CODE_LEN) return cleanCode(m[1]);
+  const words = t.split(/\s+/).filter((w) => w.length === CODE_LEN && !badChars(w).length);
+  if (words.length) return words[words.length - 1];
+  return cleanCode(t);
+}
+
+function onCodeInput() {
+  const code = cleanCode(pw.value);
+  eye.tdil = code.length === CODE_LEN ? 1.35 : code.length ? 0.75 : 1; // se concentre pendant la saisie
+  const bad = badChars(code);
+  $('#pw-count').textContent = `${code.length}/${CODE_LEN}`;
+  $('#pw-count').classList.toggle('ok', code.length === CODE_LEN && !bad.length);
+  $('#login-form').classList.toggle('ready', code.length === CODE_LEN && !bad.length);
+  if (bad.length) setMsg(`> caractère impossible dans un code : ${bad.join(' ')} (le code n'utilise jamais 0 O o 1 I l)`, true);
+  else if (/impossible/.test($('#login-msg').textContent)) setMsg('');
+  // envoi automatique dès que le code est complet et valide
+  if (code.length === CODE_LEN && !bad.length && code !== lastTried && !loggingIn) $('#login-form').requestSubmit();
+}
+
+let lastTried = '', loggingIn = false;
+pw.addEventListener('input', onCodeInput);
+pw.addEventListener('paste', (e) => {
+  const text = e.clipboardData?.getData('text');
+  if (!text) return;
+  e.preventDefault();
+  pw.value = codeFromPaste(text);
+  onCodeInput();
+});
+$('#pw-eye').addEventListener('click', () => {
+  const hide = pw.type === 'text';
+  pw.type = hide ? 'password' : 'text';
+  $('#pw-eye').textContent = hide ? 'afficher' : 'masquer';
+  pw.focus();
 });
 
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (loggingIn) return;
+  const code = cleanCode(pw.value);
+  if (code.length !== CODE_LEN) { setMsg(`> code incomplet : ${code.length}/${CODE_LEN} caractères`, true); pw.focus(); return; }
+  if (badChars(code).length) { onCodeInput(); return; }
+  lastTried = code;
   const btn = e.target.querySelector('button[type=submit]');
-  const msg = $('#login-msg');
-  btn.disabled = true; msg.className = 'msg'; msg.textContent = '> vérification…';
+  loggingIn = true; btn.disabled = true; setMsg('> vérification…');
   try {
-    session = await api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('#pw').value }) });
-    store.set(session);
-    $('#pw').value = ''; msg.textContent = '';
+    const s = await api('/api/login', { method: 'POST', body: JSON.stringify({ password: code }) });
+    saveSession(s, remember.checked);
+    pw.value = ''; setMsg(''); onCodeInput();
+    eyeMood('happy');
     enter();
   } catch (err) {
-    msg.className = 'msg err'; msg.textContent = `> ${err.message}`;
-  } finally { btn.disabled = false; }
+    setMsg(`> ${err.message}`, true);
+    shake($('#login-form')); eyeMood('angry');
+    pw.select();
+  } finally { loggingIn = false; btn.disabled = false; }
 });
 
-$('#logout').addEventListener('click', () => logout());
+function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+
+// ---------- déverrouillage : phrase secrète ----------
+// La clé maître est dérivée ici, dans le navigateur, et ne vit qu'en mémoire : recharger la page la redemande.
+let mkey = null, vaultCfg = null;
+const keyCache = new Map(); // id → { k, key, m, meta }
+const LOCK_AFTER = 15 * 60 * 1000; // onglet caché plus de 15 min → verrouillage
+let hiddenAt = 0;
+
+function setUMsg(text, err = false) { const m = $('#unlock-msg'); m.className = err ? 'msg err' : 'msg'; m.textContent = text; }
+
+async function showUnlock() {
+  show('unlock');
+  const form = $('#unlock-form');
+  form.dataset.state = 'loading';
+  setUMsg('> lecture du coffre…');
+  try { vaultCfg = (await api('/api/vault')).cfg; }
+  catch (err) { form.dataset.state = 'error'; setUMsg(`> ${err.message}`, true); return; }
+  const create = !vaultCfg;
+  form.dataset.state = create ? 'create' : 'open';
+  $('#unlock-title').textContent = create ? 'créer ta phrase secrète' : 'coffre verrouillé';
+  $('#unlock-desc').innerHTML = create
+    ? 'Elle chiffre <b>tout</b> dans ton navigateur : contenu, noms, types, tags. GitHub, le serveur et le bot ne voient que des octets aléatoires. <b>Personne ne peut la récupérer : si tu l\'oublies, tes fichiers sont perdus pour toujours.</b> 16 caractères minimum ; une phrase de plusieurs mots, c\'est le mieux.'
+    : 'Entre ta phrase secrète pour déchiffrer le coffre. Elle ne quitte jamais ce navigateur.';
+  $('#up-2').hidden = !create;
+  $('#up-1').autocomplete = create ? 'new-password' : 'current-password';
+  $('#unlock-btn').textContent = create ? '[ créer le coffre ]' : '[ déverrouiller ]';
+  setUMsg('');
+  $('#up-1').focus();
+}
+
+$('#unlock-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target, btn = $('#unlock-btn');
+  if (form.dataset.state === 'error') return showUnlock();
+  if (!['create', 'open'].includes(form.dataset.state) || btn.disabled) return;
+  const p1 = $('#up-1').value, p2 = $('#up-2').value;
+  if (!p1) return $('#up-1').focus();
+  btn.disabled = true;
+  try {
+    if (form.dataset.state === 'create') {
+      if (p1.length < 16) throw new Error('16 caractères minimum.');
+      if (p1 !== p2) throw new Error('Les deux saisies sont différentes.');
+      setUMsg('> dérivation de la clé (600 000 itérations)…');
+      const { cfg, key } = await createVault(p1);
+      await api('/api/vault', { method: 'POST', body: JSON.stringify(cfg) });
+      mkey = key; vaultCfg = cfg;
+    } else {
+      setUMsg('> dérivation de la clé (600 000 itérations)…');
+      const key = await unlockVault(p1, vaultCfg);
+      if (!key) throw new Error('Phrase secrète incorrecte.');
+      mkey = key;
+    }
+    $('#up-1').value = ''; $('#up-2').value = ''; setUMsg('');
+    eyeMood('happy');
+    await new Promise((r) => setTimeout(r, reduced ? 0 : 450));
+    enter();
+  } catch (err) {
+    setUMsg(`> ${err.message}`, true); shake(form); eyeMood('angry');
+    if (/déjà/.test(err.message)) setTimeout(showUnlock, 1200);
+  } finally { btn.disabled = false; }
+});
+$('#unlock-logout').addEventListener('click', () => logout());
+$('#lock').addEventListener('click', () => { lockVault(); showUnlock(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (mkey && hiddenAt && Date.now() - hiddenAt > LOCK_AFTER && !active) { lockVault(); showUnlock(); setUMsg('> verrouillé automatiquement après 15 min d\'absence'); }
+});
 
 // ---------- onglets ----------
 function setTab(name) {
@@ -197,13 +426,46 @@ $('#help').innerHTML = `<p>Tu peux taper ces filtres directement dans la barre d
     .map((q) => `<button class="ex link" data-q="${esc(q)}">${esc(q)}</button>`).join(' · ')}</p>`;
 
 async function enter() {
+  if (!session) return;
+  if (!mkey) return showUnlock();
   show('app'); tick();
   setTab(local.get('vault.tab', 'files'));
   await refresh();
 }
 
+// La liste arrive chiffrée : chaque nom/type/tags est déchiffré ici avec la clé du fichier.
+let rawJson = '';
+async function decryptList(raw) {
+  return Promise.all(raw.map(async (r) => {
+    if (!r.enc) return { ...r };
+    try {
+      let c = keyCache.get(r.id);
+      if (!c || c.k !== r.enc.k) { c = { k: r.enc.k, key: await openFileKey(mkey, r.enc.k) }; keyCache.set(r.id, c); }
+      if (c.m !== r.enc.m) { c.meta = await openMeta(c.key, r.enc.m); c.m = r.enc.m; }
+      const m = c.meta;
+      return {
+        id: r.id, created: m.created || r.created, name: String(m.name || 'sans nom'), type: String(m.type || ''),
+        tags: Array.isArray(m.tags) ? m.tags : [], size: Number(m.size) || 0, stored: r.size, enc: true, key: c.key, n: r.enc.n, meta: m,
+      };
+    } catch {
+      return { id: r.id, created: r.created, name: `illisible-${r.id}`, type: '', tags: [], size: r.size, stored: r.size, enc: true, broken: true };
+    }
+  }));
+}
+
+/** Recharge la liste ; renvoie false si rien n'a changé côté serveur. */
+async function loadFiles(force = false) {
+  const raw = await api('/api/files');
+  const json = JSON.stringify(raw);
+  if (!force && json === rawJson) return false;
+  const next = await decryptList(raw);
+  if (!mkey) return false; // verrouillé pendant le déchiffrement
+  rawJson = json; files = next;
+  return true;
+}
+
 async function refresh() {
-  try { files = await api('/api/files'); render(); }
+  try { await loadFiles(true); render(); }
   catch (err) { if (session) $('#list').innerHTML = `<p class="empty">&gt; ${esc(err.message)}</p>`; }
 }
 
@@ -251,6 +513,9 @@ function render() {
   const noTags = query('tags');
   chips($('#f-tags'), tags.map((t) => [t, `#${t}`, count(`${noTags} tag:${t}`)]), (v) => f.tags.includes(v), 'tags');
 
+  const legacy = files.filter((x) => x.legacy);
+  $('#legacy').hidden = !legacy.length;
+  $('#legacy-n').textContent = `${legacy.length} fichier${legacy.length > 1 ? 's' : ''} (${formatSize(legacy.reduce((a, x) => a + x.size, 0))})`;
   const total = files.reduce((a, x) => a + x.size, 0);
   $('#stat-count').textContent = files.length;
   $('#stat-size').textContent = formatSize(total);
@@ -266,14 +531,14 @@ function render() {
   $('#list').innerHTML = results.length
     ? results.map((x, i) => `
       <div class="row" style="animation-delay:${Math.min(i, 20) * 15}ms">
-        <button class="row-name" data-act="open" data-id="${x.id}" title="Aperçu de ${esc(x.name)}"><i class="cat">${CATEGORIES[categoryOf(x)].tag}</i>${highlight(x.name, words)}</button>
+        <button class="row-name" data-act="open" data-id="${x.id}" title="Aperçu de ${esc(x.name)}"><i class="cat">${CATEGORIES[categoryOf(x)].tag}</i>${x.legacy ? '<i class="warn" title="En clair sur GitHub : à chiffrer">⚠</i>' : x.broken ? '<i class="warn" title="Illisible avec cette phrase secrète">✕</i>' : ''}${highlight(x.name, words)}</button>
         <span class="row-tags">${(x.tags || []).map((t) => `<button class="tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</span>
         <span class="row-meta">${formatSize(x.size)}</span>
         <span class="row-meta date" title="${esc(new Date(x.created).toLocaleString('fr-FR'))}">${fmtDate(x.created)}</span>
         <button class="row-id" data-act="id" data-id="${x.id}" title="Copier l'ID (pour /remove dans Discord)">${x.id}</button>
         <span class="row-actions">
           <button class="icon" data-act="dl" data-id="${x.id}" title="Télécharger" aria-label="Télécharger ${esc(x.name)}">↓</button>
-          <button class="icon" data-act="link" data-id="${x.id}" title="Copier un lien de partage (24 h)" aria-label="Lien de partage">⧉</button>
+          ${x.legacy ? `<button class="icon" data-act="link" data-id="${x.id}" title="Copier un lien de partage (24 h)" aria-label="Lien de partage">⧉</button>` : ''}
         </span>
       </div>`).join('')
     : `<p class="empty">&gt; ${files.length ? 'aucun fichier ne correspond — essaie « tout effacer »' : 'vault vide — dépose ton premier fichier'}</p>`;
@@ -322,7 +587,7 @@ $('#list').addEventListener('click', async (e) => {
   try {
     switch (b.dataset.act) {
       case 'id':
-        await navigator.clipboard.writeText(String(x.id)).then(() => toast(`ID copié — dans Discord : /renommer, /tags ou /remove`), () => prompt('ID :', x.id));
+        await navigator.clipboard.writeText(String(x.id)).then(() => toast(`ID copié — pour /remove dans Discord`), () => prompt('ID :', x.id));
         break;
       case 'open': openPreview(x.id); break;
       case 'dl': download(x); break;
@@ -332,12 +597,21 @@ $('#list').addEventListener('click', async (e) => {
 });
 
 const fileUrl = (x, inline) => `${API}/api/files/${x.id}/download?${inline ? 'inline&' : ''}t=${encodeURIComponent(session.token)}`;
+function saveBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
 function download(x) {
+  if (x.broken) return toast('Fichier illisible avec cette phrase secrète');
+  if (x.enc) return downloadEncrypted(x).catch((err) => toast(err.message));
   const a = document.createElement('a');
   a.href = fileUrl(x, false); a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
 }
 async function copyLink(x) {
+  if (x.enc) throw new Error('Fichier chiffré : un lien ne donnerait que des octets illisibles. Télécharge-le ici.');
   const { url } = await api(`/api/files/${x.id}/link`, { method: 'POST' });
   await navigator.clipboard.writeText(url).then(() => toast('Lien copié — valable 24 h'), () => prompt('Lien (24 h) :', url));
 }
@@ -366,11 +640,20 @@ function pvMeta(x) {
   $('#pv-meta').innerHTML = `<span>${esc(CATEGORIES[categoryOf(x)].label)}</span><span>${formatSize(x.size)}</span>
     <span>${esc(new Date(x.created).toLocaleString('fr-FR'))}</span>
     <button class="row-id" data-pv-id="${x.id}" title="Copier l'ID">ID ${x.id}</button>
-    ${(x.tags || []).map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}`;
+    ${(x.tags || []).map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}
+    ${x.enc && !x.broken ? '<button class="link" data-pv-edit>renommer · tags</button>' : ''}
+    ${x.legacy ? '<span class="warn">⚠ en clair sur GitHub</span> <button class="link" data-pv-migrate>chiffrer ce fichier</button>' : ''}`;
+  $('#pv-link').hidden = !x.legacy;
   const i = pvList.findIndex((y) => y.id === x.id);
   $('#pv-prev').disabled = i <= 0;
   $('#pv-next').disabled = i < 0 || i >= pvList.length - 1;
 }
+
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon',
+  mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', ogv: 'video/ogg',
+  mp3: 'audio/mpeg', wav: 'audio/wav', flac: 'audio/flac', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', pdf: 'application/pdf' };
+const ENC_PREVIEW_MAX = 300 * 1024 * 1024;
+let pvUrl = null; // URL blob: d'un aperçu déchiffré, révoquée à la fermeture
 
 async function openPreview(id) {
   const x = files.find((y) => y.id === id);
@@ -378,9 +661,25 @@ async function openPreview(id) {
   pvId = id;
   pvMeta(x);
   const body = $('#pv-body');
-  const url = fileUrl(x, true);
+  if (pvUrl) { URL.revokeObjectURL(pvUrl); pvUrl = null; }
   const kind = previewKind(x);
   const fallback = (msg) => `<div class="pv-none"><p>${msg}</p><button class="btn" data-pv-dl>[ télécharger ]</button></div>`;
+  let url = kind ? fileUrl(x, true) : '';
+  if (x.broken) { body.innerHTML = fallback('Illisible avec cette phrase secrète.'); if (!pv.open) pv.showModal(); return; }
+  if (x.enc && kind) {
+    if (x.size > ENC_PREVIEW_MAX) { body.innerHTML = fallback(`Fichier chiffré de ${formatSize(x.size)} : trop lourd pour un aperçu, télécharge-le.`); if (!pv.open) pv.showModal(); return; }
+    body.innerHTML = '<p class="muted blink">&gt; déchiffrement…</p>';
+    if (!pv.open) pv.showModal();
+    try {
+      const blob = await decryptToBlob(x, kind === 'text' ? TEXT_LIMIT : Infinity, (p) => { if (pvId === id) body.innerHTML = `<p class="muted blink">&gt; déchiffrement… ${p}%</p>`; });
+      if (pvId !== id) return;
+      if (kind === 'text') {
+        body.innerHTML = `<pre>${esc(new TextDecoder().decode(new Uint8Array(await blob.arrayBuffer()).slice(0, TEXT_LIMIT)))}</pre>${x.size > TEXT_LIMIT ? `<p class="muted">Aperçu limité aux ${formatSize(TEXT_LIMIT)} premiers — télécharge pour voir tout.</p>` : ''}`;
+        return;
+      }
+      pvUrl = url = URL.createObjectURL(new Blob([blob], { type: MIME[extOf(x.name)] || '' }));
+    } catch (err) { if (pvId === id) body.innerHTML = fallback(`Déchiffrement impossible : ${esc(err.message)}`); return; }
+  }
   if (kind === 'image') body.innerHTML = `<img src="${esc(url)}" alt="${esc(x.name)}">`;
   else if (kind === 'video') body.innerHTML = `<video src="${esc(url)}" controls autoplay playsinline preload="metadata"></video>`;
   else if (kind === 'audio') body.innerHTML = `<audio src="${esc(url)}" controls autoplay></audio>`;
@@ -388,7 +687,7 @@ async function openPreview(id) {
   else if (kind === 'text') {
     body.innerHTML = '<p class="muted blink">&gt; chargement…</p>';
     try {
-      const res = await fetch(url);
+      const res = await fetch(url).catch(() => { throw new Error(NET_ERR); });
       if (!res.ok) throw new Error(`Erreur ${res.status}`);
       const reader = res.body.getReader();
       const chunks = []; let n = 0;
@@ -404,12 +703,12 @@ async function openPreview(id) {
   if (!pv.open) pv.showModal();
 }
 
-function closePreview() { pvId = null; $('#pv-body').innerHTML = ''; if (pv.open) pv.close(); }
+function closePreview() { pvId = null; $('#pv-body').innerHTML = ''; if (pvUrl) { URL.revokeObjectURL(pvUrl); pvUrl = null; } if (pv.open) pv.close(); }
 const step = (d) => { const i = pvList.findIndex((y) => y.id === pvId); const n = pvList[i + d]; if (n) openPreview(n.id); };
 
 $('#pv-close').addEventListener('click', closePreview);
 // Échap : coupe vidéo/audio. Ignoré si l'aperçu a été rouvert entre-temps (l'événement arrive en différé).
-pv.addEventListener('close', () => { if (!pv.open) { pvId = null; $('#pv-body').innerHTML = ''; } });
+pv.addEventListener('close', () => { if (!pv.open) { pvId = null; $('#pv-body').innerHTML = ''; if (pvUrl) { URL.revokeObjectURL(pvUrl); pvUrl = null; } } });
 pv.addEventListener('click', (e) => { if (e.target === pv) closePreview(); }); // clic sur le fond
 $('#pv-prev').addEventListener('click', () => step(-1));
 $('#pv-next').addEventListener('click', () => step(1));
@@ -422,6 +721,8 @@ $('#pv-dl').addEventListener('click', () => { const x = files.find((y) => y.id =
 $('#pv-link').addEventListener('click', () => { const x = files.find((y) => y.id === pvId); if (x) copyLink(x).catch((err) => toast(err.message)); });
 pv.addEventListener('click', (e) => {
   if (e.target.closest('[data-pv-dl]')) $('#pv-dl').click();
+  if (e.target.closest('[data-pv-edit]')) editMeta(files.find((y) => y.id === pvId));
+  if (e.target.closest('[data-pv-migrate]')) { const x = files.find((y) => y.id === pvId); if (x) { closePreview(); migrate([x]); } }
   const idb = e.target.closest('[data-pv-id]');
   if (idb) navigator.clipboard.writeText(idb.dataset.pvId).then(() => toast('ID copié'), () => {});
 });
@@ -430,16 +731,17 @@ pv.addEventListener('click', (e) => {
 // Le site relit la liste toutes les 5 s (onglet visible) : un /remove, /renommer ou /tags du bot apparaît tout seul.
 const POLL_MS = 5000;
 async function poll() {
-  if (!session || document.hidden || $('#app').hidden) return;
+  if (!session || !mkey || document.hidden || $('#app').hidden) return;
   try {
-    const next = await api('/api/files');
+    const before = new Map(files.map((y) => [y.id, y]));
+    const changedList = await loadFiles();
     $('#live').classList.remove('off');
-    if (JSON.stringify(next) === JSON.stringify(files)) return;
-    const before = new Map(files.map((y) => [y.id, y])), after = new Map(next.map((y) => [y.id, y]));
-    const added = next.filter((y) => !before.has(y.id)).length;
-    const removed = files.filter((y) => !after.has(y.id)).length;
-    const changed = next.filter((y) => before.has(y.id) && JSON.stringify(before.get(y.id)) !== JSON.stringify(y)).length;
-    files = next;
+    if (!changedList) return;
+    const after = new Map(files.map((y) => [y.id, y]));
+    const sig = (y) => JSON.stringify([y.name, y.tags, y.size]);
+    const added = files.filter((y) => !before.has(y.id)).length;
+    const removed = [...before.keys()].filter((id) => !after.has(id)).length;
+    const changed = files.filter((y) => before.has(y.id) && sig(before.get(y.id)) !== sig(y)).length;
     render();
     const msg = [added && `${added} ajouté${added > 1 ? 's' : ''}`, removed && `${removed} supprimé${removed > 1 ? 's' : ''}`, changed && `${changed} modifié${changed > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
     if (msg) toast(`Mis à jour : ${msg}`);
@@ -453,7 +755,7 @@ async function poll() {
 setInterval(poll, POLL_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
-// ---------- upload ----------
+// ---------- upload (toujours chiffré) ----------
 const drop = $('#drop');
 const input = $('#file-input');
 $('#upload-tags').value = local.get('vault.uploadTags', '');
@@ -467,15 +769,23 @@ addEventListener('beforeunload', (e) => { if (active) e.preventDefault(); });
 
 let active = 0;
 const queue = [];
+
+function jobEl(name, icon = '🔒') {
+  const el = document.createElement('div');
+  el.className = 'job';
+  el.innerHTML = `<div class="job-top"><span class="job-name"><i class="lock">${icon}</i>${esc(name)}</span><span class="job-pct">en attente</span></div><div class="job-bar"><i></i></div>`;
+  $('#queue').appendChild(el);
+  return el;
+}
+function jobFail(el, msg) {
+  el.classList.add('err'); el.querySelector('.job-pct').textContent = msg; el.title = 'Cliquer pour fermer';
+  el.addEventListener('click', () => el.remove(), { once: true });
+}
+
 function enqueue(list) {
+  if (!mkey) return;
   const tags = cleanTags($('#upload-tags').value);
-  for (const file of list) {
-    const el = document.createElement('div');
-    el.className = 'job';
-    el.innerHTML = `<div class="job-top"><span class="job-name">${esc(file.name)}</span><span class="job-pct">en attente</span></div><div class="job-bar"><i></i></div>`;
-    $('#queue').appendChild(el);
-    queue.push({ file, el, tags });
-  }
+  for (const file of list) queue.push({ file, el: jobEl(file.name), tags });
   pump();
 }
 
@@ -484,38 +794,45 @@ function pump() {
     const job = queue.shift();
     active++;
     rain.floor = 0.9; // la pluie accélère tant qu'un envoi est en cours
-    upload(job).finally(() => { active--; if (!active) rain.floor = 0; pump(); });
+    upload(job).catch((err) => jobFail(job.el, err.message)).finally(() => { active--; if (!active) rain.floor = 0; pump(); });
   }
 }
 
-async function upload({ file, el, tags }) {
+/**
+ * Chiffre et envoie un fichier. Rien ne sort en clair : le serveur reçoit une clé chiffrée (k),
+ * des métadonnées chiffrées (m) et des morceaux chiffrés.
+ */
+async function upload({ file, el, tags, extra = {}, name = file.name }) {
   const pct = el.querySelector('.job-pct');
   const bar = el.querySelector('.job-bar i');
-  const set = (done) => { const p = Math.floor((done / file.size) * 100); pct.textContent = `${p}% · ${formatSize(done)} / ${formatSize(file.size)}`; bar.style.width = `${p}%`; };
   let id;
   try {
-    const meta = await api('/api/files', { method: 'POST', body: JSON.stringify({ name: file.name, size: file.size, type: file.type, tags }) });
+    const { key, k, n } = await newFileKey(mkey);
+    const m = await sealMeta(key, { name, type: file.type || '', tags, size: file.size, ...extra });
+    const total = storedSize(file.size);
+    const set = (done) => { const p = Math.floor((done / total) * 100); pct.textContent = `${p}% · ${formatSize(done)} / ${formatSize(total)}`; bar.style.width = `${p}%`; };
+    const meta = await api('/api/files', { method: 'POST', body: JSON.stringify({ v: 2, size: total, k, n, m }) });
     id = meta.id;
     for (let i = 0; i < meta.parts; i++) {
-      const blob = file.slice(i * meta.chunkSize, (i + 1) * meta.chunkSize);
-      const base = i * meta.chunkSize;
+      const base = i * meta.chunkSize, end = Math.min(base + meta.chunkSize, total);
+      pct.textContent = `chiffrement ${i + 1}/${meta.parts}…`;
+      const blob = await encryptRange(file, key, n, base, end);
       for (let attempt = 1; ; attempt++) {
-        try { await putPart(id, i, blob, (n) => set(base + n)); break; }
+        try { await putPart(id, i, blob, (x) => set(base + x)); break; }
         catch (err) { if (attempt >= 3 || !session) throw err; await new Promise((r) => setTimeout(r, 1500 * attempt)); }
       }
     }
     pct.textContent = 'finalisation…';
     await api(`/api/files/${id}/complete`, { method: 'POST' });
-    set(file.size); pct.textContent = 'stocké ✓';
+    bar.style.width = '100%'; pct.textContent = 'chiffré et stocké ✓';
     const r = drop.getBoundingClientRect();
     pulse(r.left + r.width / 2, r.top + r.height / 2); kick(1.5);
     setTimeout(() => el.remove(), 2500);
     refresh();
+    return id;
   } catch (err) {
-    el.classList.add('err'); pct.textContent = err.message;
     if (id && session) api(`/api/files/${id}`, { method: 'DELETE' }).catch(() => {});
-    el.addEventListener('click', () => el.remove(), { once: true });
-    el.title = 'Cliquer pour fermer';
+    throw err;
   }
 }
 
@@ -531,10 +848,125 @@ function putPart(id, i, blob, onProgress) {
       let msg = `Erreur ${xhr.status}`; try { msg = JSON.parse(xhr.responseText).error || msg; } catch {}
       reject(new Error(msg));
     };
-    xhr.onerror = () => reject(new Error('Réseau coupé'));
+    xhr.onerror = () => reject(new Error('Réseau coupé (ou serveur injoignable)'));
     xhr.send(blob);
   });
 }
+
+// ---------- déchiffrement ----------
+async function fetchStored(x) {
+  const res = await fetch(fileUrl(x, false)).catch(() => { throw new Error(NET_ERR); });
+  if (res.status === 401) { logout('Session expirée — entre le nouveau code.'); throw new Error('Session expirée'); }
+  if (!res.ok) throw new Error(`Erreur ${res.status}`);
+  return res;
+}
+
+/** Déchiffre x (ou ses `limit` premiers octets) dans un Blob. */
+async function decryptToBlob(x, limit = Infinity, onPct = () => {}) {
+  const res = await fetchStored(x);
+  const out = []; let n = 0;
+  const STOP = {};
+  try {
+    await decryptStream(res.body, x.key, x.n, x.size, (b) => { out.push(b); n += b.length; if (n >= limit) throw STOP; },
+      (read) => onPct(Math.floor((read / x.stored) * 100)));
+  } catch (e) { if (e !== STOP) throw e; }
+  return new Blob(out);
+}
+
+/** Téléchargement : déchiffré à la volée, écrit directement sur le disque si le navigateur le permet. */
+async function downloadEncrypted(x) {
+  let writable = null;
+  // gros fichier + Chrome/Edge : écriture en flux, sans tout garder en mémoire
+  if (window.showSaveFilePicker && x.size > 200 * 1024 * 1024) {
+    const h = await showSaveFilePicker({ suggestedName: x.name }).catch(() => null);
+    if (!h) return;
+    writable = await h.createWritable();
+  }
+  const el = jobEl(x.name, '🔓');
+  const pct = el.querySelector('.job-pct'), bar = el.querySelector('.job-bar i');
+  try {
+    const res = await fetchStored(x);
+    const out = [];
+    await decryptStream(res.body, x.key, x.n, x.size, (b) => (writable ? writable.write(b) : out.push(b)), (read) => {
+      const p = Math.floor((read / x.stored) * 100);
+      pct.textContent = `déchiffrement ${p}% · ${formatSize(read)} / ${formatSize(x.stored)}`; bar.style.width = `${p}%`;
+    });
+    if (writable) await writable.close(); else saveBlob(new Blob(out, { type: x.type || 'application/octet-stream' }), x.name);
+    pct.textContent = 'déchiffré ✓'; bar.style.width = '100%';
+    setTimeout(() => el.remove(), 2500);
+  } catch (err) {
+    if (writable) await writable.abort().catch(() => {});
+    jobFail(el, err.message);
+  }
+}
+
+// ---------- renommer / tags (rechiffrés dans le navigateur) ----------
+function editMeta(x) {
+  if (!x?.enc || x.broken) return;
+  const box = $('#pv-meta');
+  box.innerHTML = `<form class="pv-edit">
+      <input name="name" value="${esc(x.name)}" aria-label="Nom" spellcheck="false" maxlength="255" required>
+      <input name="tags" value="${esc(x.tags.join(', '))}" aria-label="Tags" placeholder="tags, séparés par des virgules" spellcheck="false">
+      <button class="btn small primary">enregistrer</button>
+      <button type="button" class="btn small" data-cancel>annuler</button>
+    </form>`;
+  const form = box.querySelector('form');
+  form.name.focus(); form.name.select();
+  form.querySelector('[data-cancel]').addEventListener('click', () => pvMeta(x));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = form.name.value.trim().slice(0, 255);
+    if (!name) return;
+    const btn = form.querySelector('.primary'); btn.disabled = true;
+    try {
+      const meta = { ...x.meta, name, tags: cleanTags(form.tags.value) };
+      await api(`/api/files/${x.id}`, { method: 'PATCH', body: JSON.stringify({ m: await sealMeta(x.key, meta) }) });
+      await loadFiles(true); render();
+      const nx = files.find((y) => y.id === x.id);
+      if (nx && pvId === x.id) { pvMeta(nx); $('#pv-title').textContent = nx.name; }
+      toast('Enregistré (chiffré)');
+    } catch (err) { toast(err.message); btn.disabled = false; }
+  });
+}
+
+// ---------- migration des anciens fichiers en clair ----------
+// Télécharge l'original, le renvoie chiffré (même nom, tags et date), puis supprime l'original.
+let migrating = false;
+async function migrate(list) {
+  if (migrating || !list.length) return;
+  if (!confirm(`Chiffrer ${list.length} fichier${list.length > 1 ? 's' : ''} ? Chaque original en clair sera supprimé de GitHub une fois sa copie chiffrée enregistrée.`)) return;
+  migrating = true; active++; rain.floor = 0.9;
+  let ok = 0;
+  try {
+    for (const x of list) {
+      if (!mkey || !session) break;
+      const el = jobEl(x.name, '⚠→🔒');
+      const pct = el.querySelector('.job-pct'), bar = el.querySelector('.job-bar i');
+      try {
+        const res = await fetchStored(x);
+        const reader = res.body.getReader();
+        const chunks = []; let n = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value); n += value.length;
+          const p = Math.floor((n / x.size) * 100); pct.textContent = `récupération ${p}%`; bar.style.width = `${p}%`;
+        }
+        if (n !== x.size) throw new Error('Téléchargement incomplet');
+        const file = new File(chunks, x.name, { type: x.type || '' });
+        chunks.length = 0;
+        await upload({ file, el, tags: x.tags || [], extra: { created: x.created } });
+        await api(`/api/files/${x.id}`, { method: 'DELETE' });
+        ok++;
+      } catch (err) { jobFail(el, `${err.message} — l'original est conservé`); }
+    }
+  } finally {
+    migrating = false; active--; if (!active) rain.floor = 0;
+    await refresh();
+    toast(`${ok}/${list.length} fichier${list.length > 1 ? 's' : ''} chiffré${ok > 1 ? 's' : ''}`);
+  }
+}
+$('#legacy-go').addEventListener('click', () => migrate(files.filter((x) => x.legacy)));
 
 // ---------- OSINT ----------
 let osintReady = false;
