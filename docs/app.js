@@ -47,19 +47,19 @@ function frame() {
     const a = pts[i];
     for (let j = i + 1; j < pts.length; j++) {
       const b = pts[j], d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (d < 120) { g.strokeStyle = `rgba(255,48,72,${(1 - d / 120) * 0.22})`; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
+      if (d < 120) { g.strokeStyle = `rgba(255,255,255,${(1 - d / 120) * 0.07})`; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
     }
     const dm = Math.hypot(a.x - mouse.x, a.y - mouse.y);
-    if (dm < 190) { g.strokeStyle = `rgba(255,90,110,${(1 - dm / 190) * 0.65})`; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(mouse.x, mouse.y); g.stroke(); }
+    if (dm < 190) { g.strokeStyle = `rgba(255,255,255,${(1 - dm / 190) * 0.22})`; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(mouse.x, mouse.y); g.stroke(); }
   }
-  for (const p of pts) { g.fillStyle = 'rgba(255,70,95,.85)'; g.beginPath(); g.arc(p.x, p.y, p.r, 0, Math.PI * 2); g.fill(); }
+  for (const p of pts) { g.fillStyle = 'rgba(255,255,255,.32)'; g.beginPath(); g.arc(p.x, p.y, p.r, 0, Math.PI * 2); g.fill(); }
   // petits repères « + » comme sur un radar
-  g.strokeStyle = 'rgba(255,48,72,.35)';
+  g.strokeStyle = 'rgba(255,255,255,.12)';
   for (const m of rain.marks) { g.beginPath(); g.moveTo(m.x - m.s, m.y); g.lineTo(m.x + m.s, m.y); g.moveTo(m.x, m.y - m.s); g.lineTo(m.x, m.y + m.s); g.stroke(); }
   rain.ripples = rain.ripples.filter((rp) => rp.r < rp.max);
   for (const rp of rain.ripples) {
     rp.r += 14;
-    g.strokeStyle = `rgba(255,60,85,${(1 - rp.r / rp.max) * 0.8})`; g.lineWidth = 2;
+    g.strokeStyle = `rgba(255,255,255,${(1 - rp.r / rp.max) * 0.25})`; g.lineWidth = 2;
     g.beginPath(); g.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
   }
   rain.energy *= 0.94;
@@ -128,7 +128,7 @@ function upperAt(open, t) {
   let ticks = '';
   for (let i = 0; i < 120; i++) {
     const a = (i / 120) * Math.PI * 2, long = i % 10 === 0, r1 = 192, r2 = long ? 182 : 188;
-    ticks += `<line x1="${(CX + Math.cos(a) * r1).toFixed(1)}" y1="${(CY + Math.sin(a) * r1).toFixed(1)}" x2="${(CX + Math.cos(a) * r2).toFixed(1)}" y2="${(CY + Math.sin(a) * r2).toFixed(1)}" stroke="#ff3048" stroke-opacity="${long ? 0.7 : 0.3}" stroke-width="${long ? 2 : 1}"/>`;
+    ticks += `<line x1="${(CX + Math.cos(a) * r1).toFixed(1)}" y1="${(CY + Math.sin(a) * r1).toFixed(1)}" x2="${(CX + Math.cos(a) * r2).toFixed(1)}" y2="${(CY + Math.sin(a) * r2).toFixed(1)}" stroke="#fff" stroke-opacity="${long ? 0.45 : 0.14}" stroke-width="1"/>`;
   }
   E('.e-ticks').innerHTML = ticks;
   let f = '';
@@ -137,12 +137,11 @@ function upperAt(open, t) {
     const a = (i / 180) * Math.PI * 2 + rnd(-0.02, 0.02), r1 = rnd(26, 34), r2 = rnd(54, 72);
     const bend = rnd(-0.08, 0.08);
     const mx = Math.cos(a + bend) * (r1 + r2) / 2, my = Math.sin(a + bend) * (r1 + r2) / 2;
-    const col = ['#ffd27a', '#ff9a4a', '#ff5a3a', '#3a0008', '#ffb366'][i % 5];
-    f += `<path d="M${(Math.cos(a) * r1).toFixed(1)} ${(Math.sin(a) * r1).toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)} ${(Math.cos(a) * r2).toFixed(1)} ${(Math.sin(a) * r2).toFixed(1)}" stroke="${col}" stroke-opacity="${rnd(0.18, 0.55).toFixed(2)}" stroke-width="${rnd(0.5, 1.6).toFixed(1)}" fill="none"/>`;
+    f += `<path d="M${(Math.cos(a) * r1).toFixed(1)} ${(Math.sin(a) * r1).toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)} ${(Math.cos(a) * r2).toFixed(1)} ${(Math.sin(a) * r2).toFixed(1)}" stroke="#fff" stroke-opacity="${rnd(0.04, 0.16).toFixed(2)}" stroke-width="${rnd(0.4, 1).toFixed(1)}" fill="none"/>`;
   }
   for (let i = 0; i < 14; i++) {
     const a = rnd(0, Math.PI * 2), r = rnd(40, 60);
-    f += `<ellipse cx="${(Math.cos(a) * r).toFixed(1)}" cy="${(Math.sin(a) * r).toFixed(1)}" rx="${rnd(2, 4).toFixed(1)}" ry="${rnd(5, 9).toFixed(1)}" transform="rotate(${((a * 180) / Math.PI + 90).toFixed(0)} ${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)})" fill="#2a0007" fill-opacity=".45"/>`;
+    void r;
   }
   E('.e-fibers').innerHTML = f;
   let c = '';
@@ -348,7 +347,7 @@ function show(which) {
   for (const id of ['login', 'app']) $(`#${id}`).hidden = which !== id;
   $('#gate').hidden = which === 'app';
   document.body.classList.toggle('in', which === 'app');
-  if (which === 'login') setTimeout(() => $('#pw').focus(), 0);
+  if (which === 'login' && matchMedia('(min-width: 900px)').matches) setTimeout(() => $('#pw').focus({ preventScroll: true }), 0);
 }
 
 function logout(msg) {
