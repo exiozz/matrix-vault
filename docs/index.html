@@ -42,8 +42,8 @@
       </div>
     </header>
     <div class="ticker" aria-hidden="true"><div class="ticker-track">
-      <span>AES-256-GCM</span><span>GitHub ne voit que des octets aléatoires</span><span>pass de 30 symboles</span><span>noms, tags et tailles chiffrés</span><span>outils OSINT intégrés</span><span>chat pair à pair, rien n'est stocké</span>
-      <span>AES-256-GCM</span><span>GitHub ne voit que des octets aléatoires</span><span>pass de 30 symboles</span><span>noms, tags et tailles chiffrés</span><span>outils OSINT intégrés</span><span>chat pair à pair, rien n'est stocké</span>
+      <span>AES-256-GCM</span><span>GitHub ne voit que des octets aléatoires</span><span>compte + clé AXK</span><span>noms, tags et tailles chiffrés</span><span>outils OSINT intégrés</span><span>chat pair à pair, rien n'est stocké</span>
+      <span>AES-256-GCM</span><span>GitHub ne voit que des octets aléatoires</span><span>compte + clé AXK</span><span>noms, tags et tailles chiffrés</span><span>outils OSINT intégrés</span><span>chat pair à pair, rien n'est stocké</span>
     </div></div>
 
     <div class="hero" id="top">
@@ -54,19 +54,30 @@
 
         <main id="login" class="screen" hidden>
           <form id="login-form" class="gate" autocomplete="off">
-            <label for="pw" class="prompt">Ton pass <i id="pw-count" class="count">0/30</i></label>
+            <label for="pw" class="prompt">Ta clé de compte <i id="pw-count" class="count">AXK-…</i></label>
             <div class="field">
               <svg class="field-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="4.5" y="11" width="15" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-              <input id="pw" name="pw" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="one-time-code" enterkeyhint="go" placeholder="colle ton pass ici" maxlength="400" aria-describedby="login-msg">
+              <input id="pw" name="pw" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="one-time-code" enterkeyhint="go" placeholder="colle ta clé AXK-… ici" maxlength="400" aria-describedby="login-msg">
               <button type="button" id="pw-eye" class="link">masquer</button>
             </div>
             <div class="gate-row">
               <label class="remember"><input type="checkbox" id="remember"> rester connecté <span class="muted">(24 h max)</span></label>
-              <a class="link" href="#tarifs">pas de pass ?</a>
+              <button type="button" class="link" id="signup">pas de compte ? créer</button>
             </div>
             <button type="submit" class="btn primary wide">Se connecter <span aria-hidden="true">→</span></button>
             <p id="login-msg" class="msg" role="status"></p>
           </form>
+          <div id="signup-box" class="gate signup" hidden>
+            <p class="prompt">Ton compte est créé</p>
+            <p class="muted">Voici ta clé. Elle n'est montrée qu'une fois : garde-la (gestionnaire de mots de passe, note chiffrée…).</p>
+            <div class="key-out"><code id="signup-key"></code><button type="button" class="btn small" id="signup-copy">copier</button></div>
+            <ol class="signup-steps">
+              <li>Sur notre bot Discord : <code>/lier</code> puis colle cette clé, et ton pseudo Discord apparaît sur le site.</li>
+              <li>Après achat d'un pass : <code>/forfait</code> pour l'attacher à ton compte.</li>
+              <li>Clé perdue ou envie d'en changer : <code>/cle</code> sur le bot.</li>
+            </ol>
+            <button type="button" class="btn primary wide" id="signup-go">Me connecter avec cette clé →</button>
+          </div>
         </main>
 
         <ul class="hero-stats" aria-label="En bref">
@@ -171,9 +182,9 @@
       <p class="kicker">Comment ça marche</p>
       <h2>Trois étapes, deux minutes.</h2>
       <ol class="steps">
-        <li><b>1</b><h3>Choisis ton pass</h3><p>Regarde les <a href="#tarifs">tarifs</a>, puis tape <code>/acheter</code> sur notre bot Discord.</p></li>
-        <li><b>2</b><h3>Reçois ton pass</h3><p>Une fois le paiement vérifié, un owner t'envoie ton pass de 30 caractères.</p></li>
-        <li><b>3</b><h3>Connecte-toi</h3><p>Colle ton pass <a href="#top">ici</a>, et sur le bot avec <code>/connexion</code>. C'est tout.</p></li>
+        <li><b>1</b><h3>Crée ton compte</h3><p>Un clic <a href="#top">en haut</a> : tu reçois ta clé <code>AXK-…</code>. Sur notre bot Discord, <code>/lier</code> avec cette clé.</p></li>
+        <li><b>2</b><h3>Prends un forfait</h3><p>Regarde les <a href="#tarifs">tarifs</a>, <code>/acheter</code> sur le bot ; après paiement, un owner te donne ton pass.</p></li>
+        <li><b>3</b><h3>Active-le</h3><p><code>/forfait</code> avec ce pass : ton compte passe au niveau acheté. Changer de forfait plus tard = attacher le nouveau.</p></li>
       </ol>
     </section>
 
@@ -194,8 +205,8 @@
       <h2>Questions fréquentes</h2>
       <div class="faq">
         <details><summary>Qui peut voir mes fichiers ?</summary><p>Toi seul, tant que tu ne les publies pas. Ils sont chiffrés dans ton navigateur avant l'envoi : GitHub, qui les stocke, ne voit que des octets aléatoires. Un fichier publié (🌐) devient visible par les membres connectés.</p></details>
-        <details><summary>Que se passe-t-il à la fin de mon pass ?</summary><p>Tu es déconnecté et tu ne peux plus te reconnecter tant qu'il n'est pas prolongé. Demande une prolongation à un owner, ou prends un pass à vie.</p></details>
-        <details><summary>J'ai perdu mon pass.</summary><p>Il n'est jamais stocké en clair, donc personne ne peut te le redonner. Contacte un owner : il peut supprimer l'ancien et t'en créer un nouveau.</p></details>
+        <details><summary>Que se passe-t-il à la fin de mon pass ?</summary><p>Ton compte reste (fichiers compris), mais repasse « sans forfait » : plus d'envoi ni d'outils en ligne. Demande une prolongation à un owner, ou attache un nouveau pass avec <code>/forfait</code>.</p></details>
+        <details><summary>J'ai perdu ma clé.</summary><p>Elle n'est jamais stockée en clair, donc personne ne peut te la redonner, mais tu peux en avoir une nouvelle : <code>/cle</code> sur le bot (depuis le Discord relié au compte). L'ancienne est coupée tout de suite, tes fichiers et ton forfait restent.</p></details>
         <details><summary>Le chat est-il enregistré ?</summary><p>Non. Les messages passent directement entre les navigateurs et disparaissent quand tu fermes la page. Les personnes du salon peuvent voir ton adresse IP, comme dans tout échange pair à pair.</p></details>
         <details><summary>Les outils OSINT, c'est légal ?</summary><p>Ils n'interrogent que des sources publiques. Respecte la vie privée des gens et le RGPD : pas de harcèlement, pas de doxxing.</p></details>
       </div>

@@ -382,10 +382,10 @@ function resetData() {
   $('#list').innerHTML = ''; $('#queue').innerHTML = ''; $('#legacy').hidden = true;
 }
 
-// ---------- login : code Discord ----------
-// 30 symboles parmi 66, sensible à la casse. Le plus simple : coller le MP du bot entier.
-const CODE_LEN = 30;
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!#$%&+=?@^';
+// ---------- login : clé de compte (AXK-…) ou pass (30 symboles) ----------
+const PASS_LEN = 30;
+const PASS_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!#$%&+=?@^';
+const ACCOUNT_RE = /^AXK-[A-Za-z2-9]{28}$/;
 const pw = $('#pw');
 const remember = $('#remember');
 remember.checked = local.get('vault.remember', false);
@@ -393,28 +393,28 @@ remember.addEventListener('change', () => local.set('vault.remember', remember.c
 
 function setMsg(text, err = false) { const m = $('#login-msg'); m.className = err ? 'msg err' : 'msg'; m.textContent = text; }
 const cleanCode = (s) => String(s).replace(/[\s`]/g, '');
-const badChars = (code) => [...new Set([...code].filter((c) => !CODE_ALPHABET.includes(c)))];
+const isPass = (c) => c.length === PASS_LEN && [...c].every((x) => PASS_ALPHABET.includes(x));
+const keyKind = (c) => (ACCOUNT_RE.test(c) ? 'compte' : isPass(c) ? 'pass' : null);
 
-/** Extrait le code d'un texte collé : bloc de code Discord, ou mot de 30 symboles valides. */
+/** Extrait la clé d'un texte collé (message du bot entier, bloc de code…). */
 function codeFromPaste(text) {
   const t = String(text);
-  for (const m of t.matchAll(/`+\s*([^`]+?)\s*`+/g)) if (cleanCode(m[1]).length === CODE_LEN) return cleanCode(m[1]);
-  const words = t.split(/\s+/).filter((w) => w.length === CODE_LEN && !badChars(w).length);
-  if (words.length) return words[words.length - 1];
-  return cleanCode(t);
+  const acc = t.match(/AXK-[A-Za-z2-9]{28}/);
+  if (acc) return acc[0];
+  for (const m of t.matchAll(/`+\s*([^`]+?)\s*`+/g)) if (keyKind(cleanCode(m[1]))) return cleanCode(m[1]);
+  const words = t.split(/\s+/).filter((w) => keyKind(w));
+  return words.length ? words[words.length - 1] : cleanCode(t);
 }
 
 function onCodeInput() {
-  const code = cleanCode(pw.value);
-  eye.tdil = code.length === CODE_LEN ? 1.35 : code.length ? 0.75 : 1; // se concentre pendant la saisie
-  const bad = badChars(code);
-  $('#pw-count').textContent = `${code.length}/${CODE_LEN}`;
-  $('#pw-count').classList.toggle('ok', code.length === CODE_LEN && !bad.length);
-  $('#login-form').classList.toggle('ready', code.length === CODE_LEN && !bad.length);
-  if (bad.length) setMsg(`> caractère impossible dans un code : ${bad.join(' ')} (le code n'utilise jamais 0 O o 1 I l)`, true);
-  else if (/impossible/.test($('#login-msg').textContent)) setMsg('');
-  // envoi automatique dès que le code est complet et valide
-  if (code.length === CODE_LEN && !bad.length && code !== lastTried && !loggingIn) $('#login-form').requestSubmit();
+  const code = cleanCode(pw.value), kind = keyKind(code);
+  eye.tdil = kind ? 1.35 : code.length ? 0.75 : 1; // se concentre pendant la saisie
+  $('#pw-count').textContent = kind === 'compte' ? 'clé de compte ✓' : kind === 'pass' ? 'pass ✓' : code.startsWith('AXK-') ? `${code.length}/32` : 'AXK-…';
+  $('#pw-count').classList.toggle('ok', !!kind);
+  $('#login-form').classList.toggle('ready', !!kind);
+  if (/impossible|incomplète/.test($('#login-msg').textContent)) setMsg('');
+  // envoi automatique dès que la clé est complète
+  if (kind && code !== lastTried && !loggingIn) $('#login-form').requestSubmit();
 }
 
 let lastTried = '', loggingIn = false;
@@ -433,19 +433,15 @@ $('#pw-eye').addEventListener('click', () => {
   pw.focus();
 });
 
-$('#login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  if (loggingIn) return;
-  const code = cleanCode(pw.value);
-  if (code.length !== CODE_LEN) { setMsg(`> code incomplet : ${code.length}/${CODE_LEN} caractères`, true); pw.focus(); return; }
-  if (badChars(code).length) { onCodeInput(); return; }
+async function loginWith(code) {
+  const btn = $('#login-form button[type=submit]');
   lastTried = code;
-  const btn = e.target.querySelector('button[type=submit]');
   loggingIn = true; btn.disabled = true; setMsg('> vérification…');
   try {
     const s = await api('/api/login', { method: 'POST', body: JSON.stringify({ password: code }) });
     saveSession(s, remember.checked);
     pw.value = ''; setMsg(''); onCodeInput();
+    $('#signup-box').hidden = true; $('#login-form').hidden = false;
     eyeMood('happy');
     enter();
   } catch (err) {
@@ -453,7 +449,33 @@ $('#login-form').addEventListener('submit', async (e) => {
     shake($('#login-form')); eyeMood('angry');
     pw.select();
   } finally { loggingIn = false; btn.disabled = false; }
+}
+
+$('#login-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (loggingIn) return;
+  const code = cleanCode(pw.value);
+  if (!keyKind(code)) { setMsg('> clé incomplète : une clé de compte ressemble à AXK- suivi de 28 lettres et chiffres', true); pw.focus(); return; }
+  loginWith(code);
 });
+
+// ---------- créer un compte ----------
+let newKey = '';
+$('#signup').addEventListener('click', async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true; setMsg('> création du compte…');
+  try {
+    const r = await api('/api/account', { method: 'POST', body: '{}' });
+    newKey = r.key;
+    $('#signup-key').textContent = r.key;
+    $('#login-form').hidden = true; $('#signup-box').hidden = false; setMsg('');
+    eyeMood('happy');
+  } catch (err) { setMsg(`> ${err.message}`, true); } finally { b.disabled = false; }
+});
+$('#signup-copy').addEventListener('click', async (e) => {
+  try { await navigator.clipboard.writeText(newKey); e.currentTarget.textContent = 'copié ✓'; } catch { getSelection().selectAllChildren($('#signup-key')); }
+});
+$('#signup-go').addEventListener('click', () => { $('#login-form').hidden = false; $('#signup-box').hidden = true; if (newKey) loginWith(newKey); });
 
 function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
 
@@ -481,20 +503,23 @@ function drawMe() {
   const a = $('#acct');
   a.className = `acct tier-${me.tier}`;
   a.replaceChildren();
+  if (me.account?.name) { const n = document.createElement('i'); n.className = 'acct-name'; n.textContent = me.account.name; a.append(n); }
   const b = document.createElement('b'); b.textContent = me.label; a.append(b);
   if (me.expires) { const s = document.createElement('span'); s.textContent = `expire dans ${fmtLeftDays(me.expires)}`; s.title = new Date(me.expires * 1000).toLocaleString('fr-FR'); a.append(s); }
-  else if (!me.owner) { const s = document.createElement('span'); s.textContent = 'à vie'; a.append(s); }
+  else if (!me.owner && !me.nopass) { const s = document.createElement('span'); s.textContent = 'à vie'; a.append(s); }
   const q = $('#quota');
-  q.hidden = me.quota == null;
-  if (me.quota != null) {
+  q.hidden = !me.quota;
+  if (me.quota) {
     const pct = Math.min(100, (me.used / me.quota) * 100);
     $('#quota-bar').style.width = `${pct}%`;
     $('#quota-bar').classList.toggle('full', pct > 90);
     $('#quota-txt').textContent = `${formatSize(me.used)} / ${formatSize(me.quota)}`;
   }
   // cartes du haut
-  $('#hello').textContent = me.owner ? 'Bonjour, owner' : `Pass ${me.label}${me.expires ? ` · encore ${fmtLeftDays(me.expires)}` : ' · à vie'}`;
-  if (me.quota == null) { $('#kpi-space').textContent = '∞'; $('#kpi-space-s').textContent = 'sans limite (owner)'; $('#kpi-space-bar').style.width = '0'; }
+  const who = me.account?.name ? `Bonjour, ${me.account.name}` : me.owner ? 'Bonjour, owner' : 'Bonjour';
+  $('#hello').textContent = me.owner ? `${who} · owner` : me.nopass ? `${who} · sans forfait` : `${who} · ${me.label}${me.expires ? ` · encore ${fmtLeftDays(me.expires)}` : ' · à vie'}`;
+  if (me.quota === 0) { $('#kpi-space').textContent = '—'; $('#kpi-space-s').textContent = 'pas de forfait actif'; $('#kpi-space-bar').style.width = '0'; }
+  else if (me.quota == null) { $('#kpi-space').textContent = '∞'; $('#kpi-space-s').textContent = 'sans limite (owner)'; $('#kpi-space-bar').style.width = '0'; }
   else {
     $('#kpi-space').textContent = `${Math.round((me.used / me.quota) * 100)} %`;
     $('#kpi-space-s').textContent = `${formatSize(me.used)} sur ${formatSize(me.quota)}`;
@@ -2338,9 +2363,15 @@ function drawAccount() {
   if (!me) { box.innerHTML = ''; return; }
   const lim = (v, f) => (v == null ? 'illimité' : f(v));
   const pct = me.quota ? Math.min(100, (me.used / me.quota) * 100) : 0;
+  const acc = me.account;
+  const ident = acc
+    ? [['Pseudo', acc.name || 'pas encore relié (/lier sur le bot)'], ['Discord', acc.discord ? 'relié' : 'non relié'], ['Compte', acc.id]]
+    : [['Connexion', 'pass seul (ancien accès) : crée un compte et attache ce pass avec /forfait pour garder tes fichiers']];
   const rows = me.owner
-    ? [['Statut', 'Owner : accès complet, tous les fichiers'], ['Connexion', 'code tournant du bot (/code)']]
+    ? [...ident, ['Statut', 'Owner : accès complet, tous les fichiers']]
+    : me.nopass ? [...ident, ['Forfait', 'aucun : /acheter puis /forfait sur le bot']]
     : [
+      ...ident,
       ['Niveau', me.label],
       ['Fin du pass', me.expires ? `${new Date(me.expires * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })} (dans ${fmtLeftDays(me.expires)})` : 'à vie'],
       ['Espace', `${formatSize(me.used)} sur ${formatSize(me.quota)}`],
@@ -2349,16 +2380,16 @@ function drawAccount() {
     ];
   box.innerHTML = `
     <section class="acc-card acc-hero tier-${esc(me.tier)}">
-      <div><span class="acc-k">Ton pass</span><h2>${esc(me.label)}</h2><p>${me.owner ? 'Tu gères les pass avec /pass sur le bot.' : me.expires ? `Valable encore ${fmtLeftDays(me.expires)}.` : 'Valable à vie.'}</p></div>
-      ${me.quota != null ? `<div class="ring" style="--p:${pct.toFixed(1)}"><b>${Math.round(pct)} %</b><span>espace</span></div>` : ''}
+      <div><span class="acc-k">${acc?.name ? esc(acc.name) : 'Ton compte'}</span><h2>${esc(me.label)}</h2><p>${me.owner ? 'Tu gères les pass avec /pass sur le bot.' : me.nopass ? 'Aucun forfait actif : attache un pass avec /forfait sur le bot.' : me.expires ? `Valable encore ${fmtLeftDays(me.expires)}.` : 'Valable à vie.'}</p></div>
+      ${me.quota ? `<div class="ring" style="--p:${pct.toFixed(1)}"><b>${Math.round(pct)} %</b><span>espace</span></div>` : ''}
     </section>
     <section class="acc-card"><h3>Détails</h3><dl class="acc-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section>
-    <section class="acc-card"><h3>Prolonger ou changer de niveau</h3>
-      <p class="muted">Sur notre bot Discord : <code>/acheter</code> pour voir les offres, <code>/compte</code> pour ton abonnement. Un owner prolonge ou monte ton pass sans en changer.</p>
+    <section class="acc-card"><h3>Synchronisation avec le bot</h3>
+      <p class="muted"><code>/lier</code> : relie ta clé à ton Discord (ton pseudo s'affiche ici) · <code>/forfait</code> : attache un pass acheté, ou passe à un autre forfait · <code>/cle</code> : nouvelle clé si elle est perdue ou volée (l'ancienne est coupée, fichiers et forfait restent) · <code>/compte</code> : ton abonnement.</p>
       <div class="acc-actions"><a class="btn small primary" href="${esc(shop?.discord || '#tarifs')}" ${shop?.discord ? 'target="_blank" rel="noopener"' : ''}>Ouvrir Discord ↗</a><button class="btn small" data-goto-tab="osint">Outils OSINT</button></div>
     </section>
     <section class="acc-card"><h3>Sécurité</h3>
-      <p class="muted">Tes fichiers sont chiffrés dans ton navigateur avant l'envoi. Session : ${session?.remember ? 'gardée sur cet appareil (24 h max)' : 'oubliée à la fermeture de l\'onglet'}. Pass perdu ou volé ? Demande à un owner de le remplacer : l'ancien sera coupé tout de suite.</p>
+      <p class="muted">Tes fichiers sont chiffrés dans ton navigateur avant l'envoi. Session : ${session?.remember ? 'gardée sur cet appareil (24 h max)' : 'oubliée à la fermeture de l\'onglet'}. Clé perdue ou volée ? <code>/cle</code> sur le bot.</p>
       <div class="acc-actions"><button class="btn small" data-logout>Se déconnecter</button></div>
     </section>`;
 }

@@ -1307,3 +1307,13 @@ pre.big { font-size: 17px; padding: 14px; text-align: center; letter-spacing: .0
 .out .tbl { table-layout: auto; }
 .grade span { word-break: normal; overflow-wrap: anywhere; }
 #tool-count { color: var(--fg-dim); font-weight: 400; font-size: 13px; margin-left: 6px; }
+
+/* ---------- comptes : création et clé ---------- */
+.gate.signup { display: flex; flex-direction: column; }
+.gate.signup[hidden] { display: none; }
+.key-out { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--card-b); border-radius: 12px; background: rgba(255,255,255,.04); }
+.key-out code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 600 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #fff; user-select: all; }
+.signup-steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; color: var(--fg-dim); }
+.signup-steps code { font-size: 12px; }
+.gate-row button.link { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.acct .acct-name { font-style: normal; font-weight: 600; color: #fff; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

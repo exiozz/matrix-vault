@@ -1,21 +1,13 @@
-// Cœur du vault : codes tournants, sessions, liens signés, stockage GitHub Releases.
+// Cœur du vault : sessions, liens signés, stockage GitHub Releases.
 import { cleanTags } from '../../docs/search.js';
-import { TIERS, accounts } from './accounts.js';
+import { ACCOUNT_KEY, accounts, tierOf } from './accounts.js';
 
-const WINDOW = 30 * 60;                    // durée de vie d'un code (s) — doit matcher le bot et docs/app.js
-const GRACE = 120;                         // l'ancien code reste valide 2 min après la rotation
-const SKEW = 90;                           // le code suivant est accepté 90 s avant la rotation (horloge du bot en avance)
 const SESSION_TTL = 60 * 60;               // durée d'un jeton de session (s), prolongé tant que le site est ouvert
 const SESSION_MAX = 24 * 60 * 60;          // durée maximale d'une session depuis la saisie du code (s)
 const LINK_TTL = 24 * 60 * 60;             // durée d'un lien de téléchargement signé (s)
 const CHUNK = 95 * 1024 * 1024;            // < 100 Mo (limite de body Cloudflare free)
 const MAX_PARTS = 22;                      // 2 sous-requêtes par morceau au download, limite free = 50
 const MAX_SIZE = CHUNK * MAX_PARTS;        // ≈ 2 Go par fichier
-// Code d'accès : 30 symboles parmi 66 (majuscules, minuscules, chiffres, symboles ; sans 0 O o 1 I l),
-// ≈ 181 bits. Le bot doit générer exactement le même (voir README, « Code d'accès »).
-export const CODE_LEN = 30;
-export const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!#$%&+=?@^';
-
 const te = new TextEncoder();
 
 export class HttpError extends Error {
@@ -37,33 +29,6 @@ function safeEqual(a, b) {
 }
 
 const nowSec = () => Math.floor(Date.now() / 1000);
-const windowAt = (sec) => Math.floor(sec / WINDOW);
-
-// ---------- codes tournants (le bot génère les mêmes, voir bot/lib.js) ----------
-
-// Tirage sans biais : on ne garde que les octets < 198 (= 3 × 66).
-export async function codeFor(seed, w) {
-  let s = '';
-  for (let ctr = 0; s.length < CODE_LEN; ctr++) {
-    for (const b of await hmac(seed, ctr ? `pw2:${w}:${ctr}` : `pw2:${w}`, 'SHA-512')) {
-      if (b < 198 && s.length < CODE_LEN) s += ALPHABET[b % 66];
-    }
-  }
-  return s;
-}
-
-export async function checkCode(env, input) {
-  const clean = String(input || '').replace(/[\s`]/g, '');
-  if (clean.length !== CODE_LEN) return false;
-  const t = nowSec();
-  const windows = [windowAt(t)];
-  if (t % WINDOW < GRACE) windows.push(windowAt(t) - 1);
-  if (WINDOW - (t % WINDOW) <= SKEW) windows.push(windowAt(t) + 1);
-  let ok = false;
-  for (const w of windows) ok = safeEqual(clean, await codeFor(env.SEED, w)) || ok;
-  return ok;
-}
-
 // ---------- jetons signés ----------
 
 async function sign(env, scope, ttl) {
@@ -78,9 +43,9 @@ async function verify(env, scope, token) {
 }
 
 // ---------- sessions ----------
-// Jeton : `${exp}.${born}.${uid}.${sig}`. uid = « owner » (code tournant du bot) ou l'id du pass acheté.
-// born = moment de la connexion ; renouvelable (POST /api/session) jusqu'à born + 24 h (ou la fin du pass).
-// Les anciens jetons (sans uid) viennent du code tournant : ce sont des owners.
+// Jeton : `${exp}.${born}.${uid}.${sig}`. uid = id du compte (a + 8 hex) ou d'un pass seul (8 hex, anciens accès).
+// born = moment de la connexion ; renouvelable (POST /api/session) jusqu'à born + 24 h (ou la fin du pass seul).
+// Plus de code tournant : les owners se connectent avec la clé de leur compte (rôle donné par le bot).
 export async function makeSession(env, uid, born = nowSec(), until = null) {
   const max = Math.min(born + SESSION_MAX, until ?? Infinity);
   const exp = Math.min(nowSec() + SESSION_TTL, max);
@@ -90,44 +55,53 @@ export async function makeSession(env, uid, born = nowSec(), until = null) {
 
 async function readSession(env, token) {
   const p = String(token || '').split('.');
-  if (p.length === 2) return (await verify(env, 's', token)) ? { born: Number(p[0]) - SESSION_TTL, uid: 'owner' } : null;
-  if (p.length === 3) {
-    const [exp, born, sig] = p;
-    if (!/^\d+$/.test(exp) || !/^\d+$/.test(born) || Number(exp) < nowSec()) return null;
-    return safeEqual(sig, b64url(await hmac(env.SEED, `s2:${born}:${exp}`))) ? { born: Number(born), uid: 'owner' } : null;
-  }
   if (p.length !== 4) return null;
   const [exp, born, uid, sig] = p;
-  if (!/^\d+$/.test(exp) || !/^\d+$/.test(born) || !/^(owner|[0-9a-f]{8})$/.test(uid) || Number(exp) < nowSec()) return null;
+  if (!/^\d+$/.test(exp) || !/^\d+$/.test(born) || !/^a?[0-9a-f]{8}$/.test(uid) || Number(exp) < nowSec()) return null;
   return safeEqual(sig, b64url(await hmac(env.SEED, `s3:${uid}:${born}:${exp}`))) ? { born: Number(born), uid } : null;
 }
 
 /**
- * Qui fait la requête : { uid, owner, pass }. null si la session est invalide, ou si le pass a été
- * supprimé ou a expiré entre-temps (la session meurt avec le pass).
+ * Qui fait la requête : { uid, ids, owner, pass, account, until }.
+ * uid = propriétaire des nouveaux fichiers (« owner » pour un compte owner) ; ids = tous les ids dont les fichiers sont à lui.
+ * pass = forfait actif ou null. null si la session est invalide ou le compte supprimé.
  */
 export async function whoIs(env, token) {
   const s = await readSession(env, token);
   if (!s) return null;
-  if (s.uid === 'owner') return { uid: 'owner', owner: true, born: s.born, pass: null };
-  const pass = await accounts(env).getPass(s.uid);
-  return pass?.active ? { uid: s.uid, owner: false, born: s.born, pass } : null;
+  const acc = accounts(env);
+  if (s.uid.startsWith('a')) {
+    const u = await acc.getUser(s.uid);
+    if (!u) return null;
+    const account = { id: u.id, name: u.name, discord: !!u.discord };
+    if (u.owner) return { uid: 'owner', ids: ['owner', ...u.ids], owner: true, born: s.born, pass: null, account, until: null, sid: u.id };
+    return { uid: u.id, ids: u.ids, owner: false, born: s.born, pass: u.pass?.active ? u.pass : null, account, until: null, sid: u.id };
+  }
+  const pass = await acc.getPass(s.uid);
+  if (!pass?.active) return null;
+  return { uid: s.uid, ids: [s.uid], owner: false, born: s.born, pass, account: null, until: pass.expires, sid: s.uid };
 }
 
-/** Connexion : code tournant (owners) ou pass acheté. */
+/** Connexion : clé de compte (AXK-…) ou pass. Un pass attaché à un compte ouvre ce compte. */
 export async function login(env, input) {
-  if (await checkCode(env, input)) return makeSession(env, 'owner');
-  const pass = await accounts(env).findByKey(String(input || '').replace(/[\s`]/g, ''));
+  const key = String(input || '').replace(/[\s`]/g, '');
+  const acc = accounts(env);
+  if (ACCOUNT_KEY.test(key)) {
+    const u = await acc.findUserByKey(key);
+    return u ? makeSession(env, u.id) : null;
+  }
+  const pass = await acc.findByKey(key);
   if (!pass) return null;
+  if (pass.account && (await acc.getUser(pass.account))) return makeSession(env, pass.account);
   return makeSession(env, pass.id, nowSec(), pass.expires);
 }
 
 export async function refreshSession(env, token) {
   const w = await whoIs(env, token);
   if (!w) throw new HttpError(401, 'Session expirée');
-  const until = w.pass?.expires ?? null;
+  const until = w.until;
   if (Math.min(w.born + SESSION_MAX, until ?? Infinity) <= nowSec() + 60) throw new HttpError(401, 'Session arrivée à son terme — reconnecte-toi');
-  return makeSession(env, w.uid, w.born, until);
+  return makeSession(env, w.sid, w.born, until);
 }
 
 /** Jeton admin : seul le bot (qui a la SEED) peut le fabriquer. Exigé pour supprimer un fichier. */
@@ -323,8 +297,9 @@ export const fileKey = async (env, n) => b64url(await hmac(await vaultKey(env), 
 /** Clé du salon de chat commun aux connectés. */
 export const chatKey = async (env) => b64url(await hmac(await vaultKey(env), 'chat'));
 
-const canRead = (who, m) => who.owner || (m.v === 3 && (m.o === who.uid || m.pub));
-const canWrite = (who, m) => who.owner || (m.v === 3 && m.o === who.uid);
+const mineOf = (who, m) => m.o === who.uid || (who.ids || []).includes(m.o);
+const canRead = (who, m) => who.owner || (m.v === 3 && (mineOf(who, m) || m.pub));
+const canWrite = (who, m) => who.owner || (m.v === 3 && mineOf(who, m));
 
 async function allReleases(env) {
   const out = [];
@@ -345,7 +320,7 @@ export async function listFiles(env, who) {
   for (const [r, m] of await allReleases(env)) {
     if (!canRead(who, m)) continue;
     const base = { id: r.id, size: m.size, created: created(r) };
-    if (m.v === 3) out.push({ ...base, enc: 3, name: `chiffré-${r.id}.bin`, tags: [], n: m.n, m: m.m, fk: await fileKey(env, m.n), pub: !!m.pub, mine: m.o === who.uid, ...(who.owner ? { o: m.o } : {}) });
+    if (m.v === 3) out.push({ ...base, enc: 3, name: `chiffré-${r.id}.bin`, tags: [], n: m.n, m: m.m, fk: await fileKey(env, m.n), pub: !!m.pub, mine: mineOf(who, m), ...(who.owner ? { o: m.o } : {}) });
     else if (m.v === 2) out.push({ ...base, enc: 2, name: `chiffré-${r.id}.bin`, tags: [], k: m.k, n: m.n, m: m.m, mine: true });
     else out.push({ ...base, name: m.name, type: m.type, tags: m.tags, legacy: true, mine: true });
   }
@@ -353,9 +328,10 @@ export async function listFiles(env, who) {
 }
 
 /** Espace utilisé par un compte (octets stockés). */
-export async function usedBy(env, uid) {
+export async function usedBy(env, ids) {
+  const set = new Set([].concat(ids));
   let n = 0;
-  for (const [, m] of await allReleases(env)) if (m.v === 3 && m.o === uid) n += m.size;
+  for (const [, m] of await allReleases(env)) if (m.v === 3 && set.has(m.o)) n += m.size;
   return n;
 }
 
@@ -380,9 +356,10 @@ export async function createFile(env, body, who) {
   if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'Taille invalide');
   if (size > MAX_SIZE) throw new HttpError(413, `Fichier trop gros (max ${Math.floor((MAX_SIZE / 1024 ** 3) * 10) / 10} Go)`);
   if (!who.owner) {
-    const quota = TIERS[who.pass.tier]?.quota ?? 0;
-    const used = await usedBy(env, who.uid);
-    if (used + size > quota) throw new HttpError(413, `Espace plein : ${fmt(used)} utilisés sur ${fmt(quota)} (niveau ${TIERS[who.pass.tier]?.label}). Supprime des fichiers ou passe au niveau supérieur.`);
+    const t = tierOf(who);
+    if (!t.quota) throw new HttpError(403, 'Pas de forfait actif : achète un pass, puis /forfait sur le bot pour l\'attacher à ton compte.');
+    const used = await usedBy(env, who.ids);
+    if (used + size > t.quota) throw new HttpError(413, `Espace plein : ${fmt(used)} utilisés sur ${fmt(t.quota)} (niveau ${t.label}). Supprime des fichiers ou passe au niveau supérieur.`);
   }
   const n = b64url(crypto.getRandomValues(new Uint8Array(16)));
   const parts = Math.ceil(size / CHUNK);

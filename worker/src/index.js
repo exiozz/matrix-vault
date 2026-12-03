@@ -4,7 +4,7 @@ import {
   cveLookup, fetchAsset, fetchPage, fileLink, httpInspect, getVault, listFiles, login, makeFileKey, makeRoom, openFileKeyInfo, refreshSession,
   updateFile, uploadPart, usedBy, whoIs,
 } from './core.js';
-import { DURATIONS, TIERS, accounts } from './accounts.js';
+import { DURATIONS, NOPASS, TIERS, accounts, tierOf } from './accounts.js';
 
 export { ChatRoom } from './chat.js';
 export { Accounts } from './accounts.js';
@@ -24,6 +24,7 @@ function cors(env) {
 // une rafale depuis une même IP. 8 essais ratés en 10 min → blocage jusqu'à la fin de la fenêtre.
 const FAILS = new Map();
 const FAIL_WINDOW = 10 * 60 * 1000, FAIL_MAX = 8;
+const SIGNUPS = new Map();
 function failState(ip) {
   const now = Date.now();
   for (const [k, v] of FAILS) if (now - v.since > FAIL_WINDOW) FAILS.delete(k);
@@ -62,11 +63,11 @@ async function breaches(env, ctx) {
 
 /** Description du compte connecté (pour le site). */
 async function me(env, who) {
-  const base = { uid: who.uid, owner: who.owner, chatKey: await chatKey(env) };
+  const base = { uid: who.uid, owner: who.owner, chatKey: await chatKey(env), account: who.account };
   if (who.owner) return { ...base, tier: 'owner', label: 'Owner', expires: null, quota: null, used: null, osint: { limit: null, used: 0 }, tools: null };
-  const t = TIERS[who.pass.tier];
+  const t = tierOf(who);
   return {
-    ...base, tier: who.pass.tier, label: t.label, expires: who.pass.expires, quota: t.quota, used: await usedBy(env, who.uid),
+    ...base, tier: who.pass ? who.pass.tier : 'aucun', label: t.label, expires: who.pass?.expires ?? null, nopass: !who.pass, quota: t.quota, used: await usedBy(env, who.ids),
     osint: { limit: t.osint, used: await accounts(env).used(who.uid, 'osint') }, tools: t.tools,
   };
 }
@@ -88,10 +89,22 @@ async function route(request, env, ctx) {
     if (!s) {
       FAILS.set(ip, { since: st?.since ?? Date.now(), n: (st?.n ?? 0) + 1 });
       await new Promise((res) => setTimeout(res, 600));
-      throw new HttpError(401, 'Pass invalide, expiré ou supprimé (owners : vérifie le dernier MP du bot)');
+      throw new HttpError(401, 'Clé de compte ou pass invalide (clé perdue ? /cle sur le bot)');
     }
     FAILS.delete(ip);
     return json(s);
+  }
+
+  // Créer un compte : renvoie la clé une seule fois. 5 comptes par heure et par IP.
+  if (m === 'POST' && p === '/api/account') {
+    const ip = request.headers.get('cf-connecting-ip') || 'local';
+    const now = Date.now();
+    for (const [k, v] of SIGNUPS) if (now - v.since > 3600e3) SIGNUPS.delete(k);
+    const st = SIGNUPS.get(ip) || { since: now, n: 0 };
+    if (st.n >= 5) throw new HttpError(429, 'Trop de comptes créés depuis cette connexion — réessaie dans une heure');
+    SIGNUPS.set(ip, { since: st.since, n: st.n + 1 });
+    const { key, user } = await accounts(env).createUser();
+    return json({ key, id: user.id });
   }
 
   if (m === 'POST' && p === '/api/session') return json(await refreshSession(env, bearer(request)));
@@ -144,6 +157,27 @@ async function route(request, env, ctx) {
     }
     if (m === 'POST' && p === '/api/admin/link') return wrap(async () => (await acc.linkDiscord(b?.key, b?.discord)) || Promise.reject(new HttpError(404, 'Pass invalide, expiré ou supprimé')));
     if (m === 'POST' && p === '/api/admin/unlink') return wrap(() => acc.unlinkDiscord(b?.discord));
+    // comptes (clé AXK-…) : le bot dit qui est owner (OWNER_IDS) et donne le pseudo Discord
+    const userInfo = async (u) => {
+      if (!u) return { user: null };
+      const pass = u.pass?.active ? u.pass : null;
+      const t = u.owner ? null : pass ? TIERS[pass.tier] : NOPASS;
+      return { user: { id: u.id, name: u.name, owner: u.owner, created: u.created }, pass: u.pass, tier: t,
+        used: await usedBy(env, u.owner ? ['owner', ...u.ids] : u.ids), osintUsed: await acc.used(u.owner ? 'owner' : u.id, 'osint') };
+    };
+    if (m === 'POST' && p === '/api/admin/users/link') return wrap(async () => userInfo(await acc.linkUser(b || {})));
+    if (m === 'POST' && p === '/api/admin/users/sync') return wrap(async () => userInfo(await acc.syncUser(b || {})));
+    if (m === 'POST' && p === '/api/admin/users/pass') return wrap(async () => userInfo(await acc.setUserPass(b || {})));
+    if (m === 'POST' && p === '/api/admin/users/key') {
+      return wrap(async () => {
+        let res = await acc.rotateUserKey(b?.discord), created = false;
+        if (!res) { res = await acc.createUser({ discord: b?.discord, name: b?.name, owner: b?.owner }); created = true; }
+        else await acc.syncUser(b || {});
+        return { key: res.key, created, ...(await userInfo(await acc.getUser(res.user.id))) };
+      });
+    }
+    if (m === 'POST' && p === '/api/admin/users/unlink') return wrap(() => acc.unlinkUser(b?.discord));
+    if (m === 'GET' && p === '/api/admin/users') return wrap(() => acc.listUsers());
     if ((r = p.match(/^\/api\/admin\/discord\/(\d+)$/)) && m === 'GET') {
       return wrap(async () => {
         const pass = await acc.byDiscord(r[1]);
@@ -165,16 +199,20 @@ async function route(request, env, ctx) {
   // Une recherche OSINT : comptée, refusée au-delà de la limite du niveau.
   if (m === 'POST' && p === '/api/usage/osint') {
     if (who.owner) return json({ ok: true, used: 0, limit: null });
-    const res = await accounts(env).use(who.uid, 'osint', TIERS[who.pass.tier].osint);
-    if (!res.ok) throw new HttpError(429, `Limite de ${res.limit} recherches par jour atteinte (niveau ${TIERS[who.pass.tier].label})`);
+    const t = tierOf(who);
+    if (!t.osint && t.osint !== null) throw new HttpError(403, 'Pas de forfait actif : les outils en ligne demandent un pass (/forfait sur le bot)');
+    const res = await accounts(env).use(who.uid, 'osint', t.osint);
+    if (!res.ok) throw new HttpError(429, `Limite de ${res.limit} recherches par jour atteinte (niveau ${t.label})`);
     return json(res);
   }
   if (m === 'POST' && p === '/api/chat/rooms') return json(await makeRoom(env));
   // archives de pages web
   if (m === 'POST' && p === '/api/archive/fetch') {
     if (!who.owner) {
-      const res = await accounts(env).use(who.uid, 'archive', TIERS[who.pass.tier].archives);
-      if (!res.ok) throw new HttpError(429, `Limite de ${res.limit} archives par jour atteinte (niveau ${TIERS[who.pass.tier].label})`);
+      const t = tierOf(who);
+      if (t.archives === 0) throw new HttpError(403, 'Pas de forfait actif : les archives demandent un pass (/forfait sur le bot)');
+      const res = await accounts(env).use(who.uid, 'archive', t.archives);
+      if (!res.ok) throw new HttpError(429, `Limite de ${res.limit} archives par jour atteinte (niveau ${t.label})`);
     }
     return json(await fetchPage((await body(request))?.url, env));
   }

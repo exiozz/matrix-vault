@@ -1,27 +1,26 @@
 """Bot Discord d'AXHUB.
 
+Comptes : on crée son compte sur le site (clé AXK-…), puis le bot le synchronise avec Discord.
 Tout le monde :
-  /acheter            offres et prix (réglés par les owners avec /boutique), comment payer
-  /connexion          relie ton compte Discord à ton pass (fenêtre privée)
-  /compte             ton niveau, l'expiration, l'espace et les recherches utilisés
-  /deconnexion        délie ton pass de ce compte Discord
-  /aide
-Owners (OWNER_IDS) :
+  /lier               relie la clé de ton compte à ce Discord (ton pseudo Discord s'affiche sur le site)
+  /forfait            attache un pass acheté à ton compte (changer de forfait = attacher le nouveau)
+  /cle                nouvelle clé de compte (perdue, volée…) ; crée le compte si tu n'en as pas
+  /compte             ton compte : forfait, expiration, espace, recherches
+  /delier             délie ton compte de ce Discord
+  /acheter, /aide
+Owners (OWNER_IDS) : leur compte est owner (accès complet). /cle leur donne une clé owner.
   /pass creer|liste|info|supprimer|prolonger|niveau   gérer les pass (paiement vérifié à la main)
   /boutique voir|prix|paiement|lien|intro             prix et infos affichés sur le site et par /acheter
-  /code               code d'accès owner du moment (il est aussi envoyé en MP à chaque rotation)
   /stats, /remove     fichiers
 
 Le bot ne voit jamais le contenu des fichiers (chiffrés). Il connaît SEED, comme le Worker, pour
-calculer le code owner et signer ses appels admin.
+signer ses appels admin.
 
 Variables d'environnement (ou fichier .env / env.txt à côté) :
   DISCORD_TOKEN, SEED, WORKER_URL, OWNER_IDS, SITE_URL (facultatif)
 """
-import asyncio
 import json
 import os
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -30,9 +29,8 @@ import aiohttp
 import discord
 from discord import app_commands
 
-from lib import DURATIONS, TIERS, WINDOW, admin_token, current_code, format_size, tier_desc
+from lib import DURATIONS, TIERS, admin_token, format_size, tier_desc
 
-MARK = "🔑"  # repère des MP de code owner (pour retrouver et supprimer l'ancien)
 HERE = Path(__file__).resolve().parent
 
 
@@ -63,14 +61,6 @@ if missing:
         f"Variables manquantes : {', '.join(missing)}.\n"
         "Mets-les dans le panneau de l'hébergeur (onglet Startup / Variables), ou dans un fichier .env ou env.txt "
         "à côté de bot.py, une par ligne : NOM=valeur"
-    )
-
-
-def code_message(code: str, left: int) -> str:
-    return (
-        f"{MARK} **Code owner** (encore {left // 60} min {left % 60:02d} s) :\n```\n{code}\n```"
-        + (f"\n{SITE}" if SITE else "")
-        + "\n-# Colle ce message entier sur le site."
     )
 
 
@@ -106,43 +96,14 @@ class Bot(discord.Client):
     def __init__(self):
         super().__init__(intents=discord.Intents.none())
         self.tree = app_commands.CommandTree(self)
-        self.last_dm = {}  # owner id → message du dernier code
-
     async def setup_hook(self):
         self.tree.add_command(PassGroup())
         self.tree.add_command(ShopGroup())
         await self.tree.sync()
-        self.loop.create_task(self.rotation())
 
     async def on_ready(self):
         print(f"Connecté : {self.user} — commandes enregistrées")
         print(f"Inviter le bot : https://discord.com/oauth2/authorize?client_id={self.user.id}&scope=bot+applications.commands&permissions=0")
-
-    async def send_code(self):
-        code, left = current_code(SEED)
-        for uid in OWNERS:
-            try:
-                user = await self.fetch_user(uid)
-                dm = user.dm_channel or await user.create_dm()
-                old = [self.last_dm[uid]] if uid in self.last_dm else [
-                    m async for m in dm.history(limit=25) if m.author.id == self.user.id and m.content.startswith(MARK)
-                ]
-                for m in old:
-                    try:
-                        await m.delete()
-                    except discord.HTTPException:
-                        pass
-                self.last_dm[uid] = await dm.send(code_message(code, left))
-            except discord.HTTPException as e:
-                print(f"MP impossible à {uid} : {e} (le bot doit partager un serveur avec toi)")
-
-    async def rotation(self):
-        await self.wait_until_ready()
-        await self.send_code()
-        while not self.is_closed():
-            await asyncio.sleep(WINDOW - (time.time() % WINDOW) + 2)
-            await self.send_code()
-
 
 bot = Bot()
 is_owner = lambda it: it.user.id in OWNERS  # noqa: E731
@@ -183,7 +144,7 @@ def shop_embed(o: dict) -> discord.Embed:
     e.add_field(name="Comment payer", value=o.get("payment") or "Contacte un owner.", inline=False)
     if SITE:
         e.add_field(name="Site", value=SITE, inline=False)
-    e.set_footer(text="Après paiement, un owner te donne ton pass. Ensuite : /connexion")
+    e.set_footer(text="Après paiement, un owner te donne ton pass. Ensuite : /forfait")
     return e
 
 
@@ -193,59 +154,107 @@ async def cmd_acheter(it: discord.Interaction):
     await it.followup.send(embed=shop_embed(await worker("GET", "/api/admin/offers")), ephemeral=True)
 
 
-class LinkModal(discord.ui.Modal, title="Connexion avec ton pass"):
-    key = discord.ui.TextInput(label="Ton pass (30 caractères)", min_length=30, max_length=60, placeholder="colle ton pass ici")
+def me_info(it: discord.Interaction) -> dict:
+    return {"discord": str(it.user.id), "name": it.user.name, "owner": is_owner(it)}
+
+
+def key_block(key: str, owner: bool) -> str:
+    role = "owner" if owner else "de compte"
+    return (
+        f"Ta clé {role} (montrée une seule fois, garde-la) :\n```\n{key}\n```"
+        f"Connecte-toi au site avec{f' : {SITE}' if SITE else ' elle'}.\n-# L'ancienne clé, s'il y en avait une, ne marche plus."
+    )
+
+
+def account_embed(d: dict) -> discord.Embed:
+    u, p, t = d["user"], d.get("pass"), d.get("tier")
+    e = discord.Embed(title=f"Compte {u.get('name') or ''}".strip(), color=0xFFFFFF)
+    if u.get("owner"):
+        e.add_field(name="Rôle", value="Owner : accès complet")
+        e.add_field(name="Espace utilisé", value=format_size(d.get("used", 0)))
+    else:
+        active = bool(p and p.get("active"))
+        e.add_field(name="Forfait", value=t["label"] if active else ("Sans forfait" + (f" (pass {p['status']})" if p else "")))
+        if active:
+            e.add_field(name="Fin", value=when(p.get("expires")))
+            osint = "illimitées" if t.get("osint") is None else f"{d['osintUsed']} / {t['osint']} aujourd'hui"
+            e.add_field(name="Espace", value=f"{format_size(d['used'])} / {format_size(t['quota'])}")
+            e.add_field(name="Recherches", value=osint)
+            e.add_field(name="Outils", value="tous" if t.get("tools") is None else f"{t['tools']} outils")
+        else:
+            e.add_field(name="Pour l'activer", value="/acheter pour un pass, puis /forfait", inline=False)
+    if SITE:
+        e.add_field(name="Site", value=SITE, inline=False)
+    return e
+
+
+class LinkModal(discord.ui.Modal, title="Relier ton compte AXHUB"):
+    key = discord.ui.TextInput(label="Clé de ton compte (AXK-…)", min_length=32, max_length=60, placeholder="crée ton compte sur le site, puis colle la clé ici")
 
     async def on_submit(self, it: discord.Interaction):
         await it.response.defer(ephemeral=True, thinking=True)
         try:
-            p = await worker("POST", "/api/admin/link", {"key": "".join(str(self.key.value).split()), "discord": str(it.user.id)})
+            d = await worker("POST", "/api/admin/users/link", {"key": "".join(str(self.key.value).split()), **me_info(it)})
         except WorkerError as e:
             await it.followup.send(f"❌ {e}", ephemeral=True)
             return
-        t = TIERS.get(p["tier"], {}).get("label", p["tier"])
-        await it.followup.send(f"✅ Connecté : pass **{t}**, fin {when(p.get('expires'))}.\nLe même pass sert à te connecter au site{f' : {SITE}' if SITE else ''}. Tape /compte pour le détail.", ephemeral=True)
+        await it.followup.send(f"✅ Compte relié : sur le site, tu t'appelles maintenant **{it.user.name}**." + ("\nTu es owner : accès complet." if is_owner(it) else "\nPas encore de forfait ? /acheter puis /forfait."), embed=account_embed(d), ephemeral=True)
 
 
-@bot.tree.command(name="connexion", description="Relier ton compte Discord à ton pass")
-async def cmd_connexion(it: discord.Interaction):
+class PassModal(discord.ui.Modal, title="Attacher un pass à ton compte"):
+    key = discord.ui.TextInput(label="Ton pass (30 caractères)", min_length=30, max_length=60, placeholder="le pass donné par un owner")
+
+    async def on_submit(self, it: discord.Interaction):
+        await it.response.defer(ephemeral=True, thinking=True)
+        try:
+            d = await worker("POST", "/api/admin/users/pass", {"key": "".join(str(self.key.value).split()), **me_info(it)})
+        except WorkerError as e:
+            await it.followup.send(f"❌ {e}", ephemeral=True)
+            return
+        await it.followup.send(f"✅ Forfait **{d['tier']['label']}** attaché à ton compte. Recharge le site pour le voir.", embed=account_embed(d), ephemeral=True)
+
+
+@bot.tree.command(name="lier", description="Relier la clé de ton compte (créé sur le site) à ce Discord")
+async def cmd_lier(it: discord.Interaction):
     await it.response.send_modal(LinkModal())
 
 
-@bot.tree.command(name="deconnexion", description="Délier ton pass de ce compte Discord")
-async def cmd_deconnexion(it: discord.Interaction):
+@bot.tree.command(name="forfait", description="Attacher un pass acheté à ton compte (ou changer de forfait)")
+async def cmd_forfait(it: discord.Interaction):
+    await it.response.send_modal(PassModal())
+
+
+@bot.tree.command(name="cle", description="Nouvelle clé de compte (perdue, volée…) ; crée ton compte si tu n'en as pas")
+async def cmd_cle(it: discord.Interaction):
     await it.response.defer(ephemeral=True)
-    await worker("POST", "/api/admin/unlink", {"discord": str(it.user.id)})
-    await it.followup.send("👋 Pass délié de ce compte Discord. Il reste valable sur le site.", ephemeral=True)
+    d = await worker("POST", "/api/admin/users/key", me_info(it))
+    head = "🆕 Compte créé et relié à ce Discord." if d.get("created") else "🔁 Nouvelle clé générée."
+    await it.followup.send(f"{head}\n{key_block(d['key'], d['user']['owner'])}", ephemeral=True)
 
 
-@bot.tree.command(name="compte", description="Ton pass : niveau, expiration, espace et recherches")
+@bot.tree.command(name="delier", description="Délier ton compte de ce Discord")
+async def cmd_delier(it: discord.Interaction):
+    await it.response.defer(ephemeral=True)
+    await worker("POST", "/api/admin/users/unlink", {"discord": str(it.user.id)})
+    await it.followup.send("👋 Compte délié de ce Discord. Ta clé marche toujours sur le site.", ephemeral=True)
+
+
+@bot.tree.command(name="compte", description="Ton compte : forfait, expiration, espace et recherches")
 async def cmd_compte(it: discord.Interaction):
     await it.response.defer(ephemeral=True)
-    d = await worker("GET", f"/api/admin/discord/{it.user.id}")
-    p = d.get("pass")
-    if not p:
-        extra = "\nTu es owner : connecte-toi au site avec /code." if is_owner(it) else ""
-        await it.followup.send(f"Aucun pass relié à ce compte. /acheter pour en avoir un, puis /connexion.{extra}", ephemeral=True)
+    d = await worker("POST", "/api/admin/users/sync", me_info(it))
+    if not d.get("user"):
+        await it.followup.send("Aucun compte relié. Crée ton compte sur le site puis /lier, ou tape /cle pour en créer un ici.", ephemeral=True)
         return
-    t = d["tier"]
-    osint = "illimitées" if t.get("osint") is None else f"{d['osintUsed']} / {t['osint']} aujourd'hui"
-    e = discord.Embed(title=f"Pass {t['label']}", color=0xFF3048)
-    e.add_field(name="Statut", value=p["status"])
-    e.add_field(name="Fin", value=when(p.get("expires")))
-    e.add_field(name="Espace", value=f"{format_size(d['used'])} / {format_size(t['quota'])}")
-    e.add_field(name="Recherches OSINT", value=osint)
-    e.add_field(name="Outils OSINT", value="tous" if t.get("tools") is None else f"{t['tools']} outils")
-    if SITE:
-        e.add_field(name="Site", value=SITE, inline=False)
-    await it.followup.send(embed=e, ephemeral=True)
+    await it.followup.send(embed=account_embed(d), ephemeral=True)
 
 
 @bot.tree.command(name="aide", description="Les commandes du bot")
 async def cmd_aide(it: discord.Interaction):
     lines = [
         "**AXHUB** : espace de fichiers chiffrés, outils OSINT et chat, accessible avec un pass.",
-        "`/acheter` : offres et prix · `/connexion` : relier ton pass · `/compte` : ton abonnement · `/deconnexion`",
+        "`/lier` : relier ton compte (clé AXK-… créée sur le site) · `/forfait` : attacher un pass · `/cle` : nouvelle clé (ou créer ton compte)",
+        "`/compte` : ton abonnement · `/acheter` : offres et prix · `/delier`",
     ]
     if is_owner(it):
         lines += [
@@ -253,7 +262,7 @@ async def cmd_aide(it: discord.Interaction):
             "`/pass creer niveau duree [note]` : crée un pass (après paiement) et te le donne",
             "`/pass liste` · `/pass info id` · `/pass supprimer id` · `/pass prolonger id duree` · `/pass niveau id niveau`",
             "`/boutique voir` · `/boutique prix niveau duree montant` · `/boutique paiement texte` · `/boutique lien url` · `/boutique intro texte` : ce que voient les acheteurs (site + /acheter)",
-            "`/code` : ton code owner (aussi envoyé en MP toutes les 30 min) · `/stats` · `/remove id`",
+            "Ton compte est owner : `/cle` te donne une clé owner pour le site · `/stats` · `/remove id`",
         ]
     await it.response.send_message("\n".join(lines), ephemeral=True)
 
@@ -283,7 +292,7 @@ class PassGroup(app_commands.Group):
         msg = (
             f"✅ Pass `{p['id']}` créé : **{niveau.name}**, {duree.name}, fin {when(p.get('expires'))}.\n"
             "À envoyer à l'acheteur (il ne sera plus jamais affiché) :\n"
-            f"```\nTon pass AXHUB ({niveau.name}, {duree.name}) :\n{p['key']}\nSite : {SITE or '(lien du site)'}\nSur le bot : /connexion puis colle ce pass.\n```"
+            f"```\nTon pass AXHUB ({niveau.name}, {duree.name}) :\n{p['key']}\nSite : {SITE or '(lien du site)'}\nCrée ton compte sur le site, /lier sur le bot, puis /forfait avec ce pass.\n```"
         )
         await it.followup.send(msg, ephemeral=True)
 
@@ -366,13 +375,6 @@ class ShopGroup(app_commands.Group):
     @app_commands.command(name="intro", description="Phrase d'accroche des offres")
     async def intro(self, it: discord.Interaction, texte: str):
         await self.save(it, {"intro": texte}, "✅ Accroche mise à jour.")
-
-
-@bot.tree.command(name="code", description="Code owner actuel (connexion au site en owner)")
-@owner_only()
-async def cmd_code(it: discord.Interaction):
-    code, left = current_code(SEED)
-    await it.response.send_message(code_message(code, left), ephemeral=True)
 
 
 @bot.tree.command(name="stats", description="Fichiers et pass (owners)")

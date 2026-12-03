@@ -12,10 +12,11 @@ Une fois connecté :
 - **Fichiers**, **OSINT**, **Applications** : la liste est dans `docs/apps.js` (un bloc par appli, mode d'emploi en tête du fichier).
 - **Mon compte** : niveau, fin du pass, espace ; **clé d'export** (toutes tes fiches, privées comprises, dans une clé chiffrée à coller dans un autre navigateur ou compte) ; **sauvegarde complète .zip** (fichiers déchiffrés + fiches + index des tags, dates et publications), réimportable ici ou ailleurs — un .zip quelconque s'importe aussi (`docs/zip.js`, sans bibliothèque).
 
-- **Pass** : 30 symboles (majuscules, minuscules, chiffres, symboles). Le même sert à se connecter au site et au bot (`/connexion`).
+- **Compte** : créé sur le site en un clic, il donne une **clé** `AXK-` + 28 lettres/chiffres (seule son empreinte est stockée). `/lier` sur le bot relie la clé à ton Discord : ton pseudo Discord s'affiche sur le site. `/cle` en donne une nouvelle (l'ancienne est coupée ; fichiers et forfait restent) et crée le compte si tu n'en as pas.
+- **Pass** (forfait) : 30 symboles, créé par un owner après paiement. `/forfait` l'attache au compte ; changer de forfait = attacher le nouveau. Un pass ne sert qu'à un compte ; les fichiers envoyés avec un ancien pass suivent le compte. Sans forfait actif, le compte se connecte mais n'a ni espace ni outils en ligne.
 - **Niveaux** : Basique, Pro, Ultime. Durées : 1 jour, 1 semaine, 1 mois, à vie.
 - **Fichiers** : chacun a son espace privé et peut **publier** un fichier (🌐) pour le rendre visible par tous les connectés.
-- **Owners** (`OWNER_IDS`) : connexion avec le code tournant du bot (MP toutes les 30 min). Ils voient tout, créent, prolongent et suppriment les pass.
+- **Owners** (`OWNER_IDS`) : leur compte relié devient owner (rôle remis à jour à chaque `/lier`, `/compte`, `/cle`). `/cle` leur donne directement une clé owner. Ils voient tout, créent, prolongent et suppriment les pass. Il n'y a plus de code tournant.
 
 ```
 docs/      site (GitHub Pages)           → https://exiozz.github.io/matrix-vault/
@@ -61,13 +62,14 @@ Les anciens fichiers (en clair, ou chiffrés avec l'ancienne phrase secrète) ap
 | commande | qui | effet |
 |---|---|---|
 | `/acheter` | tous | offres et prix, comment payer (les mêmes que la section Tarifs du site) |
-| `/connexion` | tous | relie ton compte Discord à ton pass (fenêtre privée) |
-| `/compte` | tous | niveau, fin, espace, recherches du jour |
-| `/deconnexion` | tous | délie le pass de ce compte Discord |
+| `/lier` | tous | relie la clé de ton compte (AXK-…) à ce Discord ; ton pseudo s'affiche sur le site |
+| `/forfait` | tous | attache un pass acheté à ton compte (ou change de forfait) |
+| `/cle` | tous | nouvelle clé de compte (perdue, volée) ; crée le compte s'il n'existe pas ; clé owner pour les owners |
+| `/compte` | tous | forfait, fin, espace, recherches du jour |
+| `/delier` | tous | délie ton compte de ce Discord |
 | `/pass creer niveau duree [note]` | owners | crée un pass après paiement, et te donne le message à envoyer à l'acheteur |
 | `/pass liste` · `info` · `supprimer` · `prolonger` · `niveau` | owners | gestion des pass |
 | `/boutique voir` · `prix niveau duree montant` · `paiement texte` · `lien url` · `intro texte` | owners | ce que voient les acheteurs, sur le site (Tarifs) **et** dans `/acheter` |
-| `/code` | owners | code owner du moment (aussi envoyé en MP à chaque rotation) |
 | `/stats` · `/remove id` | owners | fichiers |
 
 Toutes les réponses ne sont visibles que par la personne qui tape la commande.
@@ -110,4 +112,4 @@ Messages en direct entre navigateurs (WebRTC), stockés nulle part. Le Worker (D
 4. **Hébergeur** : envoie `bot/` (Python 3.9+, `pip install -r requirements.txt`), mets les variables, démarre `bot.py`.
 5. **Inviter le bot** : le lien s'affiche dans la console du bot au démarrage.
 
-Changer `SEED` coupe les sessions et les liens d'invitation, et change le code owner (mets la même dans le bot). Les pass et les fichiers ne sont pas touchés.
+Changer `SEED` coupe les sessions et les liens d'invitation, (mets la même dans le bot). Les pass et les fichiers ne sont pas touchés.
