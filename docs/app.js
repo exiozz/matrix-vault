@@ -506,7 +506,7 @@ function drawMe() {
   if (me.account?.name) { const n = document.createElement('i'); n.className = 'acct-name'; n.textContent = me.account.name; a.append(n); }
   const b = document.createElement('b'); b.textContent = me.label; a.append(b);
   if (me.expires) { const s = document.createElement('span'); s.textContent = `expire dans ${fmtLeftDays(me.expires)}`; s.title = new Date(me.expires * 1000).toLocaleString('fr-FR'); a.append(s); }
-  else if (!me.owner && !me.nopass) { const s = document.createElement('span'); s.textContent = 'à vie'; a.append(s); }
+  else if (!me.owner) { const s = document.createElement('span'); s.textContent = me.nopass ? 'gratuit' : 'à vie'; a.append(s); }
   const q = $('#quota');
   q.hidden = !me.quota;
   if (me.quota) {
@@ -517,7 +517,7 @@ function drawMe() {
   }
   // cartes du haut
   const who = me.account?.name ? `Bonjour, ${me.account.name}` : me.owner ? 'Bonjour, owner' : 'Bonjour';
-  $('#hello').textContent = me.owner ? `${who} · owner` : me.nopass ? `${who} · sans forfait` : `${who} · ${me.label}${me.expires ? ` · encore ${fmtLeftDays(me.expires)}` : ' · à vie'}`;
+  $('#hello').textContent = me.owner ? `${who} · owner` : me.nopass ? `${who} · Basique (gratuit)` : `${who} · ${me.label}${me.expires ? ` · encore ${fmtLeftDays(me.expires)}` : ' · à vie'}`;
   if (me.quota === 0) { $('#kpi-space').textContent = '—'; $('#kpi-space-s').textContent = 'pas de forfait actif'; $('#kpi-space-bar').style.width = '0'; }
   else if (me.quota == null) { $('#kpi-space').textContent = '∞'; $('#kpi-space-s').textContent = 'sans limite (owner)'; $('#kpi-space-bar').style.width = '0'; }
   else {
@@ -2369,18 +2369,17 @@ function drawAccount() {
     : [['Connexion', 'pass seul (ancien accès) : crée un compte et attache ce pass avec /forfait pour garder tes fichiers']];
   const rows = me.owner
     ? [...ident, ['Statut', 'Owner : accès complet, tous les fichiers']]
-    : me.nopass ? [...ident, ['Forfait', 'aucun : /acheter puis /forfait sur le bot']]
     : [
       ...ident,
-      ['Niveau', me.label],
-      ['Fin du pass', me.expires ? `${new Date(me.expires * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })} (dans ${fmtLeftDays(me.expires)})` : 'à vie'],
+      ['Niveau', me.nopass ? `${me.label} (gratuit) · /acheter puis /forfait pour passer à Pro ou Ultime` : me.label],
+      ['Fin du pass', me.nopass ? 'gratuit, sans fin' : me.expires ? `${new Date(me.expires * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })} (dans ${fmtLeftDays(me.expires)})` : 'à vie'],
       ['Espace', `${formatSize(me.used)} sur ${formatSize(me.quota)}`],
       ['Recherches OSINT', `${me.osint.used} aujourd'hui · ${lim(me.osint.limit, (v) => `${v} par jour`)}`],
       ['Outils OSINT', me.tools == null ? 'tous' : `${me.tools} sur ${TOOLS.length}`],
     ];
   box.innerHTML = `
     <section class="acc-card acc-hero tier-${esc(me.tier)}">
-      <div><span class="acc-k">${acc?.name ? esc(acc.name) : 'Ton compte'}</span><h2>${esc(me.label)}</h2><p>${me.owner ? 'Tu gères les pass avec /pass sur le bot.' : me.nopass ? 'Aucun forfait actif : attache un pass avec /forfait sur le bot.' : me.expires ? `Valable encore ${fmtLeftDays(me.expires)}.` : 'Valable à vie.'}</p></div>
+      <div><span class="acc-k">${acc?.name ? esc(acc.name) : 'Ton compte'}</span><h2>${esc(me.label)}</h2><p>${me.owner ? 'Tu gères les pass avec /pass sur le bot.' : me.nopass ? 'Gratuit, sans limite de durée. Pro ou Ultime : /forfait sur le bot avec un pass.' : me.expires ? `Valable encore ${fmtLeftDays(me.expires)}.` : 'Valable à vie.'}</p></div>
       ${me.quota ? `<div class="ring" style="--p:${pct.toFixed(1)}"><b>${Math.round(pct)} %</b><span>espace</span></div>` : ''}
     </section>
     <section class="acc-card"><h3>Détails</h3><dl class="acc-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section>
@@ -2427,7 +2426,7 @@ function drawOffers() {
   $('.durations').innerHTML = shop.durations.map((d) => `<button role="tab" data-dur="${d.key}" aria-selected="${d.key === shopDur}">${esc(d.label)}</button>`).join('');
   const order = ['basique', 'pro', 'ultime'];
   plans.innerHTML = order.filter((k) => shop.tiers[k]).map((k) => {
-    const t = shop.tiers[k], price = shop.prices?.[k]?.[shopDur];
+    const t = shop.tiers[k], price = t.free ? 'Gratuit' : shop.prices?.[k]?.[shopDur];
     const feats = [
       [true, `${formatSize(t.quota)} de fichiers chiffrés`],
       [true, t.osint == null ? 'Recherches OSINT illimitées' : `${t.osint} recherches OSINT par jour`],
@@ -2439,12 +2438,18 @@ function drawOffers() {
     return `<article class="plan${k === 'pro' ? ' hot' : ''}">
       ${k === 'pro' ? '<span class="plan-badge">le plus choisi</span>' : ''}
       <h3>${esc(t.label)}</h3>
-      <p class="price">${price ? esc(price) : '<span class="muted">prix sur Discord</span>'}<small>${esc(shop.durations.find((d) => d.key === shopDur)?.label || '')}</small></p>
+      <p class="price">${price ? esc(price) : '<span class="muted">prix sur Discord</span>'}<small>${t.free ? 'pour tout compte' : esc(shop.durations.find((d) => d.key === shopDur)?.label || '')}</small></p>
       <ul>${feats.map(([ok, f]) => `<li class="${ok ? 'ok' : 'no'}">${esc(f)}</li>`).join('')}</ul>
-      <a class="btn ${k === 'pro' ? 'primary' : ''} wide" ${shop.discord ? `href="${esc(shop.discord)}" target="_blank" rel="noopener"` : 'href="#tarifs"'}>Choisir ${esc(t.label)}</a>
+      ${t.free ? '<button type="button" class="btn wide" data-signup-plan>Créer un compte gratuit</button>' : `<a class="btn ${k === 'pro' ? 'primary' : ''} wide" ${shop.discord ? `href="${esc(shop.discord)}" target="_blank" rel="noopener"` : 'href="#tarifs"'}>Choisir ${esc(t.label)}</a>`}
     </article>`;
   }).join('');
 }
+$('#plans').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-signup-plan]')) return;
+  scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+  setTimeout(() => $('#signup').click(), 300);
+});
+$('#logout').addEventListener('click', () => logout());
 document.querySelector('.durations').addEventListener('click', (e) => {
   const b = e.target.closest('[data-dur]'); if (!b) return;
   shopDur = b.dataset.dur; local.set('vault.dur', shopDur); drawOffers();

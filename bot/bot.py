@@ -139,7 +139,7 @@ def shop_embed(o: dict) -> discord.Embed:
     e = discord.Embed(title="🔑 Pass AXHUB", description=o.get("intro") or "", color=0xFF3048)
     for key, t in TIERS.items():
         p = prix.get(key, {})
-        tarifs = " · ".join(f"{DURATIONS[d]['label']} : **{p[d]}**" for d in DURATIONS if p.get(d)) or "_prix à venir_"
+        tarifs = "**Gratuit** pour tout compte (crée-le sur le site, ou /cle)" if t.get("free") or o.get("tiers", {}).get(key, {}).get("free") else " · ".join(f"{DURATIONS[d]['label']} : **{p[d]}**" for d in DURATIONS if p.get(d)) or "_prix à venir_"
         e.add_field(name=t["label"], value=f"{tier_desc(o.get('tiers', {}).get(key))}\n{tarifs}", inline=False)
     e.add_field(name="Comment payer", value=o.get("payment") or "Contacte un owner.", inline=False)
     if SITE:
@@ -174,15 +174,14 @@ def account_embed(d: dict) -> discord.Embed:
         e.add_field(name="Espace utilisé", value=format_size(d.get("used", 0)))
     else:
         active = bool(p and p.get("active"))
-        e.add_field(name="Forfait", value=t["label"] if active else ("Sans forfait" + (f" (pass {p['status']})" if p else "")))
-        if active:
-            e.add_field(name="Fin", value=when(p.get("expires")))
-            osint = "illimitées" if t.get("osint") is None else f"{d['osintUsed']} / {t['osint']} aujourd'hui"
-            e.add_field(name="Espace", value=f"{format_size(d['used'])} / {format_size(t['quota'])}")
-            e.add_field(name="Recherches", value=osint)
-            e.add_field(name="Outils", value="tous" if t.get("tools") is None else f"{t['tools']} outils")
-        else:
-            e.add_field(name="Pour l'activer", value="/acheter pour un pass, puis /forfait", inline=False)
+        e.add_field(name="Forfait", value=t["label"] if active else "Basique (gratuit)" + (f" · ancien pass {p['status']}" if p else ""))
+        e.add_field(name="Fin", value=when(p.get("expires")) if active else "gratuit, sans fin")
+        osint = "illimitées" if t.get("osint") is None else f"{d['osintUsed']} / {t['osint']} aujourd'hui"
+        e.add_field(name="Espace", value=f"{format_size(d['used'])} / {format_size(t['quota'])}")
+        e.add_field(name="Recherches", value=osint)
+        e.add_field(name="Outils", value="tous" if t.get("tools") is None else f"{t['tools']} outils")
+        if not active:
+            e.add_field(name="Passer à Pro ou Ultime", value="/acheter pour un pass, puis /forfait", inline=False)
     if SITE:
         e.add_field(name="Site", value=SITE, inline=False)
     return e
@@ -198,7 +197,7 @@ class LinkModal(discord.ui.Modal, title="Relier ton compte AXHUB"):
         except WorkerError as e:
             await it.followup.send(f"❌ {e}", ephemeral=True)
             return
-        await it.followup.send(f"✅ Compte relié : sur le site, tu t'appelles maintenant **{it.user.name}**." + ("\nTu es owner : accès complet." if is_owner(it) else "\nPas encore de forfait ? /acheter puis /forfait."), embed=account_embed(d), ephemeral=True)
+        await it.followup.send(f"✅ Compte relié : sur le site, tu t'appelles maintenant **{it.user.name}**." + ("\nTu es owner : accès complet." if is_owner(it) else "\nTu es en Basique (gratuit). Pour Pro ou Ultime : /acheter puis /forfait."), embed=account_embed(d), ephemeral=True)
 
 
 class PassModal(discord.ui.Modal, title="Attacher un pass à ton compte"):

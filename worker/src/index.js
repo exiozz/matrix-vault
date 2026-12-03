@@ -67,7 +67,7 @@ async function me(env, who) {
   if (who.owner) return { ...base, tier: 'owner', label: 'Owner', expires: null, quota: null, used: null, osint: { limit: null, used: 0 }, tools: null };
   const t = tierOf(who);
   return {
-    ...base, tier: who.pass ? who.pass.tier : 'aucun', label: t.label, expires: who.pass?.expires ?? null, nopass: !who.pass, quota: t.quota, used: await usedBy(env, who.ids),
+    ...base, tier: who.pass ? who.pass.tier : 'basique', label: t.label, expires: who.pass?.expires ?? null, nopass: !who.pass, quota: t.quota, used: await usedBy(env, who.ids),
     osint: { limit: t.osint, used: await accounts(env).used(who.uid, 'osint') }, tools: t.tools,
   };
 }

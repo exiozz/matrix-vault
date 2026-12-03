@@ -70,7 +70,7 @@ export async function whoIs(env, token) {
   const s = await readSession(env, token);
   if (!s) return null;
   const acc = accounts(env);
-  if (s.uid.startsWith('a')) {
+  if (s.uid.length === 9) { // compte : a + 8 hex (un pass seul a 8 hex, qui peuvent commencer par « a »)
     const u = await acc.getUser(s.uid);
     if (!u) return null;
     const account = { id: u.id, name: u.name, discord: !!u.discord };

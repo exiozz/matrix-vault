@@ -5,13 +5,13 @@ import { DurableObject } from 'cloudflare:workers';
 // Niveaux d'abonnement. quota/maxFile en octets ; osint = recherches OSINT par jour (null = illimité) ;
 // tools = nombre d'outils OSINT intégrés accessibles (null = tous).
 export const TIERS = {
-  basique: { label: 'Basique', quota: 2 * 1024 ** 3, osint: 20, tools: 4, archives: 10 },
+  basique: { label: 'Basique', free: true, quota: 2 * 1024 ** 3, osint: 20, tools: 4, archives: 10 },
   pro: { label: 'Pro', quota: 20 * 1024 ** 3, osint: 200, tools: null, archives: 100 },
   ultime: { label: 'Ultime', quota: 100 * 1024 ** 3, osint: null, tools: null, archives: null },
 };
 export const DURATIONS = { '1j': 1, '7j': 7, '30j': 30, vie: null };
-// Compte sans forfait actif : il se connecte, voit les fichiers publiés, mais n'a ni espace ni outils.
-export const NOPASS = { label: 'Sans forfait', quota: 0, osint: 0, tools: 0, archives: 0 };
+// Compte sans pass actif : niveau Basique, gratuit pour tout compte.
+export const NOPASS = TIERS.basique;
 /** Limites de la personne connectée. */
 export const tierOf = (who) => (who.pass ? TIERS[who.pass.tier] : NOPASS);
 
