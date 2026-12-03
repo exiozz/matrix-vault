@@ -86,7 +86,7 @@ function buildGraph(d, ctx) {
 export function mountBrain(host, d, ctx) {
   host.innerHTML = `<canvas class="brain-canvas"></canvas>
     <div class="brain-ui">
-      <div class="brain-legend">${CATS.map(([k, l, c]) => `<span data-cat="${k}"><i style="background:${c}"></i>${l}</span>`).join('')}</div>
+      <div class="brain-legend">${CATS.map(([k, l, c]) => `<span data-cat="${k}"><i data-style="background:${c}"></i>${l}</span>`).join('')}</div>
       <div class="brain-btns"><button type="button" data-b="fit" title="Recentrer">⟲</button><button type="button" data-b="full" title="Plein écran">⛶</button></div>
     </div>
     <div class="brain-tip" hidden></div>

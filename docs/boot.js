@@ -1,5 +1,15 @@
 // Démarrage : insère le HTML de chaque onglet (docs/onglets/*.html) à sa place dans index.html,
 // puis lance l'appli. app.js s'attend à trouver tous les éléments, il ne démarre donc qu'après.
+// La CSP interdit les attributs style="" : le HTML généré met data-style="", appliqué ici via el.style (autorisé).
+const applyStyle = (el) => { el.style.cssText = el.getAttribute('data-style'); el.removeAttribute('data-style'); };
+new MutationObserver((ms) => {
+  for (const m of ms) for (const n of m.addedNodes) {
+    if (n.nodeType !== 1) continue;
+    if (n.hasAttribute('data-style')) applyStyle(n);
+    n.querySelectorAll('[data-style]').forEach(applyStyle);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 const slots = [...document.querySelectorAll('[data-onglet]')];
 try {
   const parts = await Promise.all(slots.map(async (el) => {
@@ -11,5 +21,5 @@ try {
   await import('./app.js');
 } catch (err) {
   console.error(err);
-  document.body.insertAdjacentHTML('beforeend', `<p style="position:fixed;inset:auto 16px 16px;z-index:999;padding:12px 16px;border-radius:12px;background:#2a0710;color:#fff;font:14px system-ui">Le site n'a pas pu se charger complètement (${String(err.message).replace(/[<&]/g, '')}). Recharge la page.</p>`);
+  document.body.insertAdjacentHTML('beforeend', `<p class="boot-err">Le site n'a pas pu se charger complètement (${String(err.message).replace(/[<&]/g, '')}). Recharge la page.</p>`);
 }

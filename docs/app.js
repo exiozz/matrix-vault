@@ -724,7 +724,7 @@ function render() {
 
   $('#list').innerHTML = results.length
     ? results.map((x, i) => `
-      <div class="row" style="animation-delay:${Math.min(i, 20) * 15}ms">
+      <div class="row" data-style="animation-delay:${Math.min(i, 20) * 15}ms">
         <button class="row-name" data-act="open" data-id="${x.id}" title="Aperçu de ${esc(x.name)}"><i class="cat">${CATEGORIES[categoryOf(x)].tag}</i>${x.legacy ? '<i class="warn" title="En clair sur GitHub : à convertir">⚠</i>' : x.enc2 ? '<i class="warn" title="Ancien chiffrement (phrase secrète) : à convertir">🔑</i>' : x.broken ? '<i class="warn" title="Illisible">✕</i>' : ''}${x.pub ? '<i class="pubmark" title="Publié : visible par tous les connectés">🌐</i>' : ''}${highlight(x.name, words)}</button>
         <span class="row-tags">${(x.tags || []).map((t) => `<button class="tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</span>
         <span class="row-meta">${formatSize(x.size)}</span>
@@ -1381,7 +1381,7 @@ function drawFicheList() {
     const ty = ftype(f.data.type);
     const sub = f.data.subtitle || (f.data.fields || []).find((x) => x.v)?.v || '';
     return `<button class="fiche-item${fcur?.uid === f.uid ? ' on' : ''}" data-fiche="${esc(f.uid)}">
-      <span class="fi-ava" style="--c:${ty.color}">${f.data.photo ? `<img src="${esc(f.data.photo)}" alt="">` : esc(initials(f.data))}</span>
+      <span class="fi-ava" data-style="--c:${ty.color}">${f.data.photo ? `<img src="${esc(f.data.photo)}" alt="">` : esc(initials(f.data))}</span>
       <span class="fi-txt"><b>${f.broken ? '⚠ ' : ''}${esc(f.data.title || 'Sans titre')}</b><span>${f.broken ? `illisible pour l'instant : ${esc(f.broken)}` : `${esc(ty.label)}${sub ? ` · ${esc(sub)}` : ''}`}</span></span>
       <span class="fi-meta">${f.pub ? '🌐' : ''}${(f.data.links || []).length ? `<i>${(f.data.links || []).length}↔</i>` : ''}</span>
     </button>`;
@@ -1430,7 +1430,7 @@ function drawFicheEditor() {
   const filled = fcur.fields.filter((f) => f.v.trim()).length;
   box.innerHTML = `
     <div class="fe-head">
-      <label class="fe-photo${ro ? ' ro' : ''}" title="${ro ? '' : 'Changer la photo'}" style="--c:${ty.color}">
+      <label class="fe-photo${ro ? ' ro' : ''}" title="${ro ? '' : 'Changer la photo'}" data-style="--c:${ty.color}">
         ${fcur.photo ? `<img src="${esc(fcur.photo)}" alt="">` : `<span>${esc(initials(fcur))}</span>`}
         ${ro ? '' : '<input type="file" accept="image/*" data-photo hidden><i>photo</i>'}
       </label>
@@ -1450,7 +1450,7 @@ function drawFicheEditor() {
         ${!ro && meta ? '<button class="btn small danger" data-fe="del" title="Supprimer la fiche">✕</button>' : ''}
       </div>
     </div>
-    <div class="fe-types" role="radiogroup" aria-label="Type">${Object.entries(FTYPES).map(([k, t]) => `<button role="radio" aria-checked="${fcur.type === k}" data-ftype="${k}" style="--c:${t.color}" ${dis}>${t.glyph} ${t.label}</button>`).join('')}</div>
+    <div class="fe-types" role="radiogroup" aria-label="Type">${Object.entries(FTYPES).map(([k, t]) => `<button role="radio" aria-checked="${fcur.type === k}" data-ftype="${k}" data-style="--c:${t.color}" ${dis}>${t.glyph} ${t.label}</button>`).join('')}</div>
     ${fbrain ? '<div class="brain" id="fe-brain"></div>' : ''}
     <div class="fe-grid">
       ${card(`Informations <span class="muted">${filled} renseigné${filled > 1 ? 's' : ''} · ✓ = confirmé, ? = à vérifier</span>`, `
@@ -1494,7 +1494,7 @@ function drawFicheEditor() {
       ${card('Liens <span class="muted">(carte des liens)</span>', `
         <div class="fe-links">${fcur.links.map((l, i) => {
           const o = fiches.find((x) => x.uid === l.to);
-          return `<div class="fe-link"><span class="fi-ava sm" style="--c:${ftype(o?.data.type).color}">${esc(o ? initials(o.data) : '?')}</span><button class="link" data-fiche="${esc(l.to)}">${esc(o?.data.title || 'fiche introuvable')}</button><span class="fe-rel">${esc(l.rel || 'lié à')}</span>${ro ? '' : `<button class="icon" data-ldel="${i}" aria-label="Retirer le lien">×</button>`}</div>`;
+          return `<div class="fe-link"><span class="fi-ava sm" data-style="--c:${ftype(o?.data.type).color}">${esc(o ? initials(o.data) : '?')}</span><button class="link" data-fiche="${esc(l.to)}">${esc(o?.data.title || 'fiche introuvable')}</button><span class="fe-rel">${esc(l.rel || 'lié à')}</span>${ro ? '' : `<button class="icon" data-ldel="${i}" aria-label="Retirer le lien">×</button>`}</div>`;
         }).join('') || '<p class="muted">Aucun lien.</p>'}</div>
         ${ro || !others.length ? '' : `<div class="fe-addlink"><select data-lnew aria-label="Fiche à lier">${others.map((o) => `<option value="${esc(o.uid)}">${esc(o.data.title || 'Sans titre')} · ${esc(ftype(o.data.type).label)}</option>`).join('')}</select><input data-lrel placeholder="relation (ex : collègue, alias de…)" aria-label="Relation" list="rel-list"><button class="btn small" data-fe="addlink">lier</button></div>`}
         ${backlinks()}`)}
@@ -1521,7 +1521,7 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`);
 function backlinks() {
   const back = fiches.filter((x) => (x.data.links || []).some((l) => l.to === fcur.uid));
   if (!back.length) return '';
-  return `<h4 class="fe-back">Citée par</h4>${back.map((b) => `<div class="fe-link"><span class="fi-ava sm" style="--c:${ftype(b.data.type).color}">${esc(initials(b.data))}</span><button class="link" data-fiche="${esc(b.uid)}">${esc(b.data.title || 'Sans titre')}</button><span class="fe-rel">${esc((b.data.links.find((l) => l.to === fcur.uid) || {}).rel || 'lié à')}</span></div>`).join('')}`;
+  return `<h4 class="fe-back">Citée par</h4>${back.map((b) => `<div class="fe-link"><span class="fi-ava sm" data-style="--c:${ftype(b.data.type).color}">${esc(initials(b.data))}</span><button class="link" data-fiche="${esc(b.uid)}">${esc(b.data.title || 'Sans titre')}</button><span class="fe-rel">${esc((b.data.links.find((l) => l.to === fcur.uid) || {}).rel || 'lié à')}</span></div>`).join('')}`;
 }
 
 function markDirty() { fdirty = true; const b = $('#fiche-edit [data-fe=save]'); if (b) b.disabled = false; }
@@ -1785,8 +1785,8 @@ function friseHtml(f) {
   for (let y = y0; y <= y1 + 1; y += step) { const x = (Date.UTC(y, 0, 1) - t0) / span; if (x >= 0 && x <= 1) years.push([y, x]); }
   return `<div class="frise" role="list">
     <div class="frise-line"></div>
-    ${years.map(([y, x]) => `<span class="frise-y" style="left:${(x * 100).toFixed(2)}%">${y}</span>`).join('')}
-    ${pts.map((p, i) => { const x = (p.d - t0) / span; return `<div class="frise-pt ${p.k} ${i % 2 ? 'down' : 'up'}${x < 0.15 ? ' edge-l' : x > 0.85 ? ' edge-r' : ''}" role="listitem" style="left:${(x * 100).toFixed(2)}%"><i></i><span><b>${esc(p.label)}</b>${esc(p.t)}</span></div>`; }).join('')}
+    ${years.map(([y, x]) => `<span class="frise-y" data-style="left:${(x * 100).toFixed(2)}%">${y}</span>`).join('')}
+    ${pts.map((p, i) => { const x = (p.d - t0) / span; return `<div class="frise-pt ${p.k} ${i % 2 ? 'down' : 'up'}${x < 0.15 ? ' edge-l' : x > 0.85 ? ' edge-r' : ''}" role="listitem" data-style="left:${(x * 100).toFixed(2)}%"><i></i><span><b>${esc(p.label)}</b>${esc(p.t)}</span></div>`; }).join('')}
   </div>`;
 }
 /** Rapport PDF : une page propre, imprimée par le navigateur (« Enregistrer en PDF »). */
@@ -1822,10 +1822,9 @@ function reportFiche() {
     ${sec('Historique', rows((f.history || []).slice(0, 20).map((h) => [`${new Date(h.at).toLocaleString('fr-FR')} · ${h.by}`, h.what])))}
     <footer>Rapport généré le ${new Date().toLocaleString('fr-FR')} · World Intelligence · document confidentiel</footer>
     </body></html>`;
-  const w = window.open('', '_blank');
+  const w = window.open('vue.html', '_blank');
   if (!w) return toast('Autorise les fenêtres pop-up pour générer le rapport');
-  w.document.write(html); w.document.close();
-  setTimeout(() => { try { w.focus(); w.print(); } catch { /* fenêtre fermée */ } }, 400);
+  toVue(w, { mode: 'print', html });
 }
 
 function exportFiche() {
@@ -2025,6 +2024,16 @@ async function assetText(u) {
   if (!r.ok) throw new Error(String(r.status));
   return r.text();
 }
+// Pages archivées et rapports : affichés par vue.html, une page à part dont la CSP autorise les styles en ligne
+// (le site principal les interdit). vue.html prévient quand elle est prête, on lui envoie alors le HTML.
+const vueWaiting = new Map();
+function toVue(win, msg) { vueWaiting.set(win, msg); }
+addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data?.vueReady) return;
+  const msg = vueWaiting.get(e.source);
+  if (msg) { vueWaiting.delete(e.source); e.source.postMessage(msg, location.origin); }
+});
+
 /** Construit une copie autonome de la page. onStep(texte) pour la progression. */
 async function snapshotPage(url, onStep = () => {}) {
   onStep('récupération de la page…');
@@ -2099,7 +2108,7 @@ async function openArchive(src) {
   const a = x.meta?.archive || {};
   $('#av-title').textContent = a.title || x.name;
   $('#av-meta').innerHTML = `<span>${esc(a.url || '')}</span><span>archivée le ${a.at ? esc(new Date(a.at).toLocaleString('fr-FR')) : '?'}</span><span>${formatSize(x.size)}</span>`;
-  $('#av-frame').srcdoc = html;
+  const fr = $('#av-frame'); fr.src = `vue.html?n=${Date.now()}`; toVue(fr.contentWindow, { mode: 'archive', html });
   $('#av-orig').href = a.url || '#'; $('#av-orig').hidden = !a.url;
   if (!key && x.mine !== false) { try { key = (await api(`/api/files/${x.id}/key`, { method: 'POST' })).key; } catch {} }
   $('#av-key').textContent = key || ''; $('#av-copy').hidden = !key;
@@ -2107,7 +2116,7 @@ async function openArchive(src) {
   const dlg = $('#arch-view'); if (!dlg.open) dlg.showModal();
 }
 $('#av-close').addEventListener('click', () => { $('#arch-view').close(); });
-$('#arch-view').addEventListener('close', () => { $('#av-frame').srcdoc = ''; });
+$('#arch-view').addEventListener('close', () => { $('#av-frame').src = 'about:blank'; });
 $('#av-copy').addEventListener('click', () => navigator.clipboard.writeText($('#av-key').textContent).then(() => toast('Clé copiée'), () => {}));
 
 $('#arch-form').addEventListener('submit', async (e) => {
@@ -2165,7 +2174,7 @@ function drawMap() {
   for (const n of map.nodes) for (const r of n.f.data.relatives || []) {
     if (r.to && idx.has(r.to) && !map.edges.some((e) => e.a === idx.get(n.uid) && e.b === idx.get(r.to))) map.edges.push({ a: idx.get(n.uid), b: idx.get(r.to), rel: r.role || 'proche' });
   }
-  $('#map-legend').innerHTML = Object.entries(FTYPES).filter(([k]) => keep.some((f) => f.data.type === k)).map(([, ty]) => `<span><i style="background:${ty.color}"></i>${ty.label}</span>`).join('');
+  $('#map-legend').innerHTML = Object.entries(FTYPES).filter(([k]) => keep.some((f) => f.data.type === k)).map(([, ty]) => `<span><i data-style="background:${ty.color}"></i>${ty.label}</span>`).join('');
   svg.innerHTML = keep.length ? `<g class="map-root"><g class="map-edges"></g><g class="map-nodes"></g></g>` : '<text x="50%" y="50%" text-anchor="middle" fill="#a98b90" font-size="14">Aucune fiche à afficher. Crée des fiches et lie-les entre elles.</text>';
   if (!keep.length) return;
   const eg = svg.querySelector('.map-edges'), ng = svg.querySelector('.map-nodes');
@@ -2306,7 +2315,7 @@ function omniSearch() {
   drawOsintUsage();
   $('#omni-results').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
 }
-const resFiche = (f) => `<button class="res-item" data-open-fiche="${esc(f.uid)}"><span class="fi-ava sm" style="--c:${ftype(f.data.type).color}">${esc(initials(f.data))}</span><span><b>${esc(f.data.title || 'Sans titre')}</b><small>${esc(ftype(f.data.type).label)}${f.pub ? ' · 🌐' : ''}</small></span></button>`;
+const resFiche = (f) => `<button class="res-item" data-open-fiche="${esc(f.uid)}"><span class="fi-ava sm" data-style="--c:${ftype(f.data.type).color}">${esc(initials(f.data))}</span><span><b>${esc(f.data.title || 'Sans titre')}</b><small>${esc(ftype(f.data.type).label)}${f.pub ? ' · 🌐' : ''}</small></span></button>`;
 const resFile = (x) => `<button class="res-item" data-open-file="${x.id}"><span class="cat">${CATEGORIES[categoryOf(x)].tag}</span><span><b>${esc(x.name)}</b><small>${formatSize(x.size)} · ${fmtDate(x.created)}</small></span></button>`;
 
 async function runResTool(i) {
@@ -2362,7 +2371,7 @@ function hbars(el, rows, fmt = (v) => String(v), empty = 'Rien à afficher pour 
   el.innerHTML = rows.length ? rows.map((r) => `
     <div class="hb" data-tip="${esc(`${r.label} : ${fmt(r.value)}`)}">
       <span class="hb-l">${esc(r.label)}</span>
-      <span class="hb-track"><i style="width:${Math.max(1.5, (r.value / max) * 100).toFixed(1)}%"></i></span>
+      <span class="hb-track"><i data-style="width:${Math.max(1.5, (r.value / max) * 100).toFixed(1)}%"></i></span>
       <span class="hb-v">${esc(fmt(r.value))}</span>
     </div>`).join('') : `<p class="muted">${empty}</p>`;
 }
@@ -2373,8 +2382,8 @@ function cols(el, rows, fmt = (v) => String(v)) {
   el.innerHTML = `<div class="cols-plot">${rows.map((r, i) => {
     const h = r.value ? Math.max(2, (r.value / max) * 85) : 0;
     return `<div class="col" data-tip="${esc(`${r.label} : ${fmt(r.value)}`)}">
-      ${i === peak && r.value ? `<span class="col-v" style="bottom:calc(${h.toFixed(1)}% + 6px)">${esc(fmt(r.value))}</span>` : ''}
-      <i style="height:${h.toFixed(1)}%"></i>
+      ${i === peak && r.value ? `<span class="col-v" data-style="bottom:calc(${h.toFixed(1)}% + 6px)">${esc(fmt(r.value))}</span>` : ''}
+      <i data-style="height:${h.toFixed(1)}%"></i>
     </div>`;
   }).join('')}</div>
     <div class="cols-x">${rows.map((r, i) => `<span>${i % Math.ceil(rows.length / 12) === 0 ? esc(r.short || r.label) : ''}</span>`).join('')}</div>`;
@@ -2505,7 +2514,7 @@ function drawApps() {
   const box = $('#apps');
   if (box.childElementCount) return;
   box.innerHTML = APPS.map((a) => `
-    <article class="app-card" style="--glyph:'${a.glyph}'">
+    <article class="app-card" data-style="--glyph:'${a.glyph}'">
       <div class="app-top"><span class="app-ico" aria-hidden="true">${a.glyph}</span><div><h3>${esc(a.name)}</h3><span class="app-host">${esc(new URL(a.url).host)}</span></div></div>
       <p>${esc(a.desc)}</p>
       <div class="app-tags">${a.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
@@ -2555,7 +2564,7 @@ function drawAccount() {
   box.innerHTML = `${sync}
     <section class="acc-card acc-hero tier-${esc(me.tier)}">
       <div><span class="acc-k">${acc?.name ? esc(acc.name) : 'Ton compte'}</span><h2>${esc(me.label)}</h2><p>${me.owner ? 'Tu gères les pass avec /pass sur le bot.' : me.nopass ? 'Gratuit, sans limite de durée. Pro ou Ultime : /forfait sur le bot avec un pass.' : me.expires ? `Valable encore ${fmtLeftDays(me.expires)}.` : 'Valable à vie.'}</p></div>
-      ${me.quota ? `<div class="ring" style="--p:${pct.toFixed(1)}"><b>${Math.round(pct)} %</b><span>espace</span></div>` : ''}
+      ${me.quota ? `<div class="ring" data-style="--p:${pct.toFixed(1)}"><b>${Math.round(pct)} %</b><span>espace</span></div>` : ''}
     </section>
     <section class="acc-card"><h3>Détails</h3><dl class="acc-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section>
     <section class="acc-card"><h3>Synchronisation avec le bot</h3>

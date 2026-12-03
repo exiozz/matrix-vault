@@ -1474,3 +1474,8 @@ details.backup[open] > summary { margin-bottom: 8px; }
 .logo, .brand { white-space: nowrap; }
 @media (max-width: 520px) { .logo { font-size: 14px; gap: 8px; letter-spacing: .04em; } .topbar .btn, header .btn { white-space: nowrap; } }
 @media (max-width: 360px) { .logo { font-size: 12px; } }
+
+/* remplacent d'anciens attributs style="" (interdits par la CSP) */
+.svg-defs { position: absolute; }
+.boot-err { position: fixed; inset: auto 16px 16px; z-index: 999; padding: 12px 16px; border-radius: 12px; background: #2a0710; color: #fff; font: 14px system-ui; }
+.arch-view iframe#av-frame { background: #fff; }
