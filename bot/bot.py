@@ -7,10 +7,15 @@ Tout le monde :
   /cle                nouvelle clé de compte (perdue, volée…) ; crée le compte si tu n'en as pas
   /compte             ton compte : forfait, expiration, espace, recherches
   /delier             délie ton compte de ce Discord
+  /a2f                double sécurité : chaque connexion au site se confirme par un bouton en MP
+  /parrainage         ton lien : 3 filleuls qui prennent un forfait = 7 jours de Pro
   /acheter, /aide
+MP automatiques : fin de pass dans 3 jours, connexion depuis un nouvel appareil, surveillance qui change,
+fiche publiée (si activé dans les réglages du site), demandes de connexion A2F.
 Owners (OWNER_IDS) : leur compte est owner (accès complet). /cle leur donne une clé owner.
   /pass creer|liste|info|supprimer|prolonger|niveau   gérer les pass (paiement vérifié à la main)
   /boutique voir|prix|paiement|lien|intro             prix et infos affichés sur le site et par /acheter
+  /promo creer|liste|supprimer|utiliser               codes promo (réduction affichée sur le site)
   /stats, /remove     fichiers
 
 Le bot ne voit jamais le contenu des fichiers (chiffrés). Il connaît SEED, comme le Worker, pour
@@ -19,6 +24,7 @@ signer ses appels admin.
 Variables d'environnement (ou fichier .env / env.txt à côté) :
   DISCORD_TOKEN, SEED, WORKER_URL, OWNER_IDS, SITE_URL (facultatif)
 """
+import asyncio
 import json
 import os
 from datetime import datetime, timezone
@@ -99,11 +105,57 @@ class Bot(discord.Client):
     async def setup_hook(self):
         self.tree.add_command(PassGroup())
         self.tree.add_command(ShopGroup())
+        self.tree.add_command(PromoGroup())
         await self.tree.sync()
+        self.loop.create_task(self.events_loop())
+
+    async def events_loop(self):
+        """Relève les MP à envoyer (notifications, demandes A2F) toutes les 4 secondes."""
+        await self.wait_until_ready()
+        while not self.is_closed():
+            try:
+                for ev in await worker("GET", "/api/admin/events"):
+                    await self.deliver(ev)
+            except Exception as e:  # le Worker peut être momentanément injoignable
+                print("Notifications :", repr(e))
+            await asyncio.sleep(4)
+
+    async def deliver(self, ev: dict):
+        try:
+            user = await self.fetch_user(int(ev["discord"]))
+            if ev["kind"] == "a2f":
+                await user.send(ev["text"] + "\n-# La demande expire dans 3 minutes.", view=A2FView(ev["data"]["id"]))
+            else:
+                await user.send(ev["text"] + (f"\n-# {SITE}" if SITE else ""))
+        except (discord.HTTPException, ValueError, KeyError) as e:
+            print(f"MP impossible à {ev.get('discord')} : {e}")
+
+    async def on_interaction(self, it: discord.Interaction):
+        """Boutons A2F (« c'est moi » / « ce n'est pas moi ») : marchent même après un redémarrage du bot."""
+        cid = (it.data or {}).get("custom_id", "") if it.type == discord.InteractionType.component else ""
+        if not cid.startswith("a2f:"):
+            return
+        _, ok, rid = cid.split(":", 2)
+        try:
+            await worker("POST", "/api/admin/a2f", {"id": rid, "discord": str(it.user.id), "ok": ok == "ok"})
+            msg = "✅ Connexion autorisée. Le site s'ouvre tout seul." if ok == "ok" else "⛔ Connexion refusée. Si ce n'était pas toi, change ta clé : /cle"
+        except WorkerError as e:
+            msg = f"❌ {e}"
+        try:
+            await it.response.edit_message(content=f"{it.message.content.split(chr(10))[0]}\n{msg}", view=None)
+        except discord.HTTPException:
+            await it.response.send_message(msg)
 
     async def on_ready(self):
         print(f"Connecté : {self.user} — commandes enregistrées")
         print(f"Inviter le bot : https://discord.com/oauth2/authorize?client_id={self.user.id}&scope=bot+applications.commands&permissions=0")
+
+class A2FView(discord.ui.View):
+    def __init__(self, rid: str):
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Button(label="C'est moi", style=discord.ButtonStyle.success, custom_id=f"a2f:ok:{rid}"))
+        self.add_item(discord.ui.Button(label="Ce n'est pas moi", style=discord.ButtonStyle.danger, custom_id=f"a2f:no:{rid}"))
+
 
 bot = Bot()
 is_owner = lambda it: it.user.id in OWNERS  # noqa: E731
@@ -180,6 +232,8 @@ def account_embed(d: dict) -> discord.Embed:
         e.add_field(name="Espace", value=f"{format_size(d['used'])} / {format_size(t['quota'])}")
         e.add_field(name="Recherches", value=osint)
         e.add_field(name="Outils", value="tous" if t.get("tools") is None else f"{t['tools']} outils")
+        if u.get("bonus") and u["bonus"] > datetime.now(timezone.utc).timestamp():
+            e.add_field(name="Bonus parrainage", value=f"Pro jusqu'à {when(u['bonus'])}", inline=False)
         if not active:
             e.add_field(name="Passer à Pro ou Ultime", value="/acheter pour un pass, puis /forfait", inline=False)
     if SITE:
@@ -248,18 +302,50 @@ async def cmd_compte(it: discord.Interaction):
     await it.followup.send(embed=account_embed(d), ephemeral=True)
 
 
+A2F_CHOICES = [app_commands.Choice(name="activer", value="on"), app_commands.Choice(name="désactiver", value="off")]
+
+
+@bot.tree.command(name="a2f", description="Double sécurité : confirmer chaque connexion au site par un bouton en MP")
+@app_commands.choices(etat=A2F_CHOICES)
+async def cmd_a2f(it: discord.Interaction, etat: app_commands.Choice[str]):
+    await it.response.defer(ephemeral=True)
+    st = await worker("POST", "/api/admin/users/settings", {"discord": str(it.user.id), "patch": {"a2f": etat.value == "on"}})
+    if st["a2f"]:
+        await it.followup.send("🛡 A2F activée : à chaque connexion au site, je t'envoie un MP avec « C'est moi ». Garde tes MP ouverts pour ce serveur.", ephemeral=True)
+    else:
+        await it.followup.send("A2F désactivée : la clé suffit pour se connecter.", ephemeral=True)
+
+
+@bot.tree.command(name="parrainage", description="Ton lien de parrainage : 3 filleuls avec un forfait = 7 jours de Pro")
+async def cmd_parrainage(it: discord.Interaction):
+    await it.response.defer(ephemeral=True)
+    d = await worker("POST", "/api/admin/users/sync", me_info(it))
+    u = d.get("user")
+    if not u:
+        await it.followup.send("Aucun compte relié : /lier ou /cle d'abord.", ephemeral=True)
+        return
+    link = f"{SITE.rstrip('/')}/?ref={u['id']}" if SITE else f"(lien du site)/?ref={u['id']}"
+    ok = u.get("refsOk", 0)
+    bonus = f"\nBonus en cours : Pro jusqu'à {when(u['bonus'])}" if u.get("bonus") and u["bonus"] > datetime.now(timezone.utc).timestamp() else ""
+    await it.followup.send(
+        f"👥 **Ton lien** :\n{link}\nUn filleul compte quand il crée son compte avec ce lien puis attache un pass (/forfait).\n"
+        f"Filleuls actifs : **{ok}** · prochaine semaine de Pro dans **{3 - ok % 3}** filleul(s).{bonus}", ephemeral=True)
+
+
 @bot.tree.command(name="aide", description="Les commandes du bot")
 async def cmd_aide(it: discord.Interaction):
     lines = [
         "**AXHUB** : espace de fichiers chiffrés, outils OSINT et chat, accessible avec un pass.",
         "`/lier` : relier ton compte (clé AXK-… créée sur le site) · `/forfait` : attacher un pass · `/cle` : nouvelle clé (ou créer ton compte)",
         "`/compte` : ton abonnement · `/acheter` : offres et prix · `/delier`",
+        "`/a2f` : double sécurité par MP · `/parrainage` : ton lien (3 filleuls = 7 jours de Pro)",
     ]
     if is_owner(it):
         lines += [
             "**Owners** :",
             "`/pass creer niveau duree [note]` : crée un pass (après paiement) et te le donne",
             "`/pass liste` · `/pass info id` · `/pass supprimer id` · `/pass prolonger id duree` · `/pass niveau id niveau`",
+            "`/promo creer code pourcentage [utilisations] [jours]` · `/promo liste` · `/promo utiliser code` · `/promo supprimer code`",
             "`/boutique voir` · `/boutique prix niveau duree montant` · `/boutique paiement texte` · `/boutique lien url` · `/boutique intro texte` : ce que voient les acheteurs (site + /acheter)",
             "Ton compte est owner : `/cle` te donne une clé owner pour le site · `/stats` · `/remove id`",
         ]
@@ -374,6 +460,48 @@ class ShopGroup(app_commands.Group):
     @app_commands.command(name="intro", description="Phrase d'accroche des offres")
     async def intro(self, it: discord.Interaction, texte: str):
         await self.save(it, {"intro": texte}, "✅ Accroche mise à jour.")
+
+
+class PromoGroup(app_commands.Group):
+    def __init__(self):
+        super().__init__(name="promo", description="Codes promo (owners)")
+
+    async def interaction_check(self, it: discord.Interaction) -> bool:
+        if not is_owner(it):
+            await it.response.send_message("⛔ Réservé aux owners.", ephemeral=True)
+            return False
+        return True
+
+    @staticmethod
+    def line(p: dict) -> str:
+        lim = f"{p['used']}/{p['max']}" if p.get("max") else f"{p['used']} utilisations"
+        fin = f" · fin <t:{p['expires']}:R>" if p.get("expires") else ""
+        return f"`{p['code']}` **-{p['pct']} %** · {lim}{fin} · {'✅ valide' if p['valid'] else '⛔ épuisé/expiré'}"
+
+    @app_commands.command(name="creer", description="Créer (ou modifier) un code promo")
+    @app_commands.describe(code="Ex : NOEL20", pourcentage="Réduction en %", utilisations="Nombre max (vide = illimité)", jours="Validité en jours (vide = sans fin)")
+    async def creer(self, it: discord.Interaction, code: str, pourcentage: int, utilisations: Optional[int] = None, jours: Optional[int] = None):
+        await it.response.defer(ephemeral=True)
+        p = await worker("POST", "/api/admin/promos", {"code": code, "pct": pourcentage, "max": utilisations, "days": jours})
+        await it.followup.send(f"✅ {self.line(p)}\nL'acheteur le tape dans les tarifs du site (prix réduits affichés) et te le donne au paiement.", ephemeral=True)
+
+    @app_commands.command(name="liste", description="Les codes promo")
+    async def liste(self, it: discord.Interaction):
+        await it.response.defer(ephemeral=True)
+        ps = await worker("GET", "/api/admin/promos")
+        await it.followup.send("\n".join(self.line(p) for p in ps)[:1990] if ps else "Aucun code. /promo creer", ephemeral=True)
+
+    @app_commands.command(name="utiliser", description="Compter une utilisation (au moment du paiement)")
+    async def utiliser(self, it: discord.Interaction, code: str):
+        await it.response.defer(ephemeral=True)
+        p = await worker("POST", f"/api/admin/promos/{code.strip().upper()}/use")
+        await it.followup.send(f"🧾 Utilisation comptée : {self.line(p)}", ephemeral=True)
+
+    @app_commands.command(name="supprimer", description="Supprimer un code promo")
+    async def supprimer(self, it: discord.Interaction, code: str):
+        await it.response.defer(ephemeral=True)
+        r = await worker("DELETE", f"/api/admin/promos/{code.strip().upper()}")
+        await it.followup.send("🗑 Code supprimé." if r.get("ok") else "Code introuvable.", ephemeral=True)
 
 
 @bot.tree.command(name="stats", description="Fichiers et pass (owners)")

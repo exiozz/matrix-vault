@@ -433,12 +433,43 @@ $('#pw-eye').addEventListener('click', () => {
   pw.focus();
 });
 
+// Appareil : un identifiant aléatoire gardé dans ce navigateur (MP « nouvel appareil » s'il est inconnu).
+let device = local.get('vault.dev', '');
+if (!/^[0-9a-f]{32}$/.test(device)) { device = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''); local.set('vault.dev', device); }
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'navigateur';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : 'système inconnu';
+  return `${br} sur ${os}`;
+}
+// Parrainage : ?ref=… dans l'adresse, gardé jusqu'à la création du compte
+{
+  const ref = new URLSearchParams(location.search).get('ref');
+  if (/^a[0-9a-f]{8}$/.test(ref || '')) { local.set('vault.ref', ref); history.replaceState(null, '', location.pathname + location.hash); }
+}
+
+/** A2F : attend le clic « C'est moi » dans les MP du bot (3 min max). */
+async function waitA2F(id) {
+  const until = Date.now() + 185e3;
+  while (Date.now() < until) {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    setMsg(`> 🛡 confirme la connexion dans tes MP Discord (bouton « C'est moi »)… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
+    await new Promise((r) => setTimeout(r, 2000));
+    const r = await api('/api/login/wait', { method: 'POST', body: JSON.stringify({ id, device }) });
+    if (r.status === 'ok') return r.session;
+    if (r.status === 'no') throw new Error('Connexion refusée depuis Discord');
+    if (r.status === 'expired') break;
+  }
+  throw new Error('Pas de confirmation reçue à temps : réessaie (le bot doit pouvoir t\'envoyer des MP)');
+}
+
 async function loginWith(code) {
   const btn = $('#login-form button[type=submit]');
   lastTried = code;
   loggingIn = true; btn.disabled = true; setMsg('> vérification…');
   try {
-    const s = await api('/api/login', { method: 'POST', body: JSON.stringify({ password: code }) });
+    let s = await api('/api/login', { method: 'POST', body: JSON.stringify({ password: code, device, label: deviceLabel() }) });
+    if (s.pending) s = await waitA2F(s.pending);
     saveSession(s, remember.checked);
     pw.value = ''; setMsg(''); onCodeInput();
     $('#signup-box').hidden = true; $('#login-form').hidden = false;
@@ -465,7 +496,7 @@ $('#signup').addEventListener('click', async (e) => {
   const b = e.currentTarget;
   b.disabled = true; setMsg('> création du compte…');
   try {
-    const r = await api('/api/account', { method: 'POST', body: '{}' });
+    const r = await api('/api/account', { method: 'POST', body: JSON.stringify({ ref: local.get('vault.ref', null) }) });
     newKey = r.key;
     $('#signup-key').textContent = r.key;
     $('#login-form').hidden = true; $('#signup-box').hidden = false; setMsg('');
@@ -495,6 +526,8 @@ const fmtLeftDays = (exp) => {
 async function loadMe() {
   me = await api('/api/me');
   chatVault(await importKey(me.chatKey));
+  $('#tab-btn-admin').hidden = !me.owner;
+  drawBellCount(me.unread || 0);
   drawMe();
 }
 
@@ -530,15 +563,16 @@ function drawMe() {
 }
 
 // ---------- onglets ----------
-const TABS = { home: 'Accueil', fiches: 'Fiches', files: 'Fichiers', osint: 'Outils', data: 'Data', apps: 'Applications', account: 'Mon compte' };
+const TABS = { home: 'Accueil', fiches: 'Fiches', files: 'Fichiers', osint: 'Outils', data: 'Data', apps: 'Applications', account: 'Mon compte', admin: 'Admin' };
 function setTab(name) {
-  if (!TABS[name]) name = 'home';
+  if (!TABS[name] || (name === 'admin' && !me?.owner)) name = 'home';
   if (name !== 'fiches' && fdirty && !$('#tab-fiches').hidden && !confirm('La fiche ouverte a des modifications non enregistrées. Quitter quand même ?')) return;
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
   for (const t of Object.keys(TABS)) $(`#tab-${t}`).hidden = name !== t;
   $('#page-title').textContent = TABS[name];
   document.querySelector('.kpis').hidden = !['home', 'files'].includes(name);
-  if (name === 'osint') { initOsint(); drawOsintUsage(); }
+  if (name === 'osint') { initOsint(); drawOsintUsage(); loadWatches(); }
+  if (name === 'admin') loadAdmin();
   if (name === 'apps') drawApps();
   if (name === 'data') setDView(dview);
   if (name === 'fiches') { drawFicheList(); drawFicheEditor(); if (fview === 'map') drawMap(); }
@@ -580,7 +614,7 @@ async function decryptList(raw) {
   return Promise.all(raw.map(async (r) => {
     if (r.legacy) return { ...r };
     if (r.enc === 2) return { id: r.id, created: r.created, name: `ancien-chiffré-${r.id}`, type: '', tags: [], size: r.size, stored: r.size, enc2: true, k: r.k, n: r.n, m: r.m, mine: true };
-    const base = { id: r.id, created: r.created, stored: r.size, enc: true, pub: !!r.pub, mine: !!r.mine, o: r.o };
+    const base = { id: r.id, created: r.created, stored: r.size, enc: true, pub: !!r.pub, mine: !!r.mine, shared: !!r.shared, o: r.o, sh: r.sh || [] };
     try {
       let c = keyCache.get(r.id);
       if (!c || c.fk !== r.fk) { c = { fk: r.fk, key: await importKey(r.fk) }; keyCache.set(r.id, c); }
@@ -1325,7 +1359,7 @@ async function loadFiches() {
           data: normFiche({ v: 1, uid: `illisible-${x.id}`, type: 'autre', title: x.meta?.name?.replace(/\.fiche$/, '') || `Fiche ${x.id}`, subtitle: '', fields: [], notes: '', updated: 0 }) };
       }
     }
-    return { rid: x.id, uid: data.uid, mine: x.mine || !!me?.owner, own: x.mine, pub: !!x.pub, created: x.created, data };
+    return { rid: x.id, uid: data.uid, mine: x.mine || x.shared || !!me?.owner, own: x.mine, shared: x.shared, o: x.o, sh: x.sh || [], pub: !!x.pub, created: x.created, data };
   }));
   // une seule version par uid (la plus récente) si une sauvegarde a été interrompue
   const byUid = new Map();
@@ -1412,6 +1446,7 @@ function drawFicheEditor() {
         <button class="btn small${fbrain ? ' on' : ''}" data-fe="brain" aria-pressed="${fbrain}" title="Vue cerveau : la fiche en graphe interactif">◉ Cerveau</button>
         <button class="btn small" data-fe="search" title="Lancer la recherche centrale sur cette fiche">⌕ Rechercher</button>
         <button class="btn small" data-fe="export" title="Exporter (Markdown)">⇩</button>
+        <button class="btn small" data-fe="pdf" title="Rapport PDF (impression)">PDF</button>
         ${!ro && meta ? '<button class="btn small danger" data-fe="del" title="Supprimer la fiche">✕</button>' : ''}
       </div>
     </div>
@@ -1446,6 +1481,8 @@ function drawFicheEditor() {
       ${card('Chronologie', `
         <div class="fe-timeline">${[...fcur.events].map((ev, i) => ({ ...ev, i })).sort((a, b) => String(a.d).localeCompare(String(b.d))).map((ev) => `<div class="fe-ev">${ro ? `<span class="ev-d">${esc(ev.d || '?')}</span><span>${esc(ev.t)}</span>` : `<input type="date" data-evd="${ev.i}" value="${esc(ev.d)}" aria-label="Date"><input data-evt="${ev.i}" value="${esc(ev.t)}" placeholder="ce qui s'est passé" aria-label="Événement"><button class="icon" data-evdel="${ev.i}" aria-label="Retirer">×</button>`}</div>`).join('') || '<p class="muted">Aucun événement.</p>'}</div>
         ${ro ? '' : '<button class="link" data-fe="addev">+ ajouter un événement</button>'}`)}
+      ${friseHtml(fcur) ? card('Frise', friseHtml(fcur), ' fe-wide') : ''}
+      ${meta ? card('Équipe &amp; historique', teamHtml(meta, ro), ' fe-wide') : ''}
       ${card('Sources &amp; archives', `
         ${fcur.sources.map((u, i) => isArcKey(u)
           ? `<div class="fe-row fe-src"><span class="src-arch"><code>${esc(u)}</code></span><button class="btn small" data-openarc="${esc(u)}">ouvrir l'archive</button>${ro ? '' : `<button class="icon" data-srcdel="${i}" aria-label="Retirer">×</button>`}</div>`
@@ -1466,6 +1503,7 @@ function drawFicheEditor() {
     <datalist id="kin-list">${['mère', 'père', 'frère', 'sœur', 'fils', 'fille', 'conjoint(e)', 'compagnon / compagne', 'ex', 'grand-parent', 'oncle / tante', 'cousin(e)', 'ami(e)', 'meilleur(e) ami(e)', 'colocataire', 'collègue', 'supérieur', 'associé(e)', 'voisin(e)', 'connaissance'].map((p) => `<option value="${p}">`).join('')}</datalist>
     <datalist id="rel-list">${['alias de', 'collègue', 'employé de', 'dirigeant de', 'membre de', 'ami', 'famille', 'propriétaire de', 'utilise', 'contacté par'].map((p) => `<option value="${p}">`).join('')}</datalist>
     <p class="fe-foot muted" data-foot>${meta ? `créée le ${new Date(fcur.created).toLocaleDateString('fr-FR')} · modifiée le ${new Date(fcur.updated).toLocaleString('fr-FR')}` : 'nouvelle fiche, pas encore enregistrée'} · Ctrl+S pour enregistrer</p>`;
+  if (meta) fillTeamNames(meta);
   if (fbrain) {
     brainInst = mountBrain($('#fe-brain'), fcur, {
       fiches, files, ftype, initials, isArcKey,
@@ -1534,6 +1572,7 @@ $('#fiche-edit').addEventListener('click', async (e) => {
   if (b.dataset.status) { fcur.status = b.dataset.status; markDirty(); return drawFicheEditor(); }
   if (b.dataset.fconf != null) { const f = fcur.fields[+b.dataset.fconf]; f.c = f.c === 'ok' ? 'doute' : f.c === 'doute' ? '' : 'ok'; markDirty(); return drawFicheEditor(); }
   if (b.dataset.addk) { fcur.fields.push({ k: b.dataset.addk, v: '' }); markDirty(); drawFicheEditor(); $(`#fiche-edit [data-fv="${fcur.fields.length - 1}"]`)?.focus(); return; }
+  if (b.dataset.teamdel != null) return teamDel(b.dataset.teamdel);
   if (b.dataset.reldel != null) { fcur.relatives.splice(+b.dataset.reldel, 1); markDirty(); return drawFicheEditor(); }
   if (b.dataset.accdel != null) { fcur.accounts.splice(+b.dataset.accdel, 1); markDirty(); return drawFicheEditor(); }
   if (b.dataset.evdel != null) { fcur.events.splice(+b.dataset.evdel, 1); markDirty(); return drawFicheEditor(); }
@@ -1576,6 +1615,8 @@ $('#fiche-edit').addEventListener('click', async (e) => {
     case 'pub': return pubFiche();
     case 'del': return delFiche();
     case 'export': return exportFiche();
+    case 'pdf': return reportFiche();
+    case 'teamadd': return teamAdd();
     case 'search': {
       const q = (fcur.fields.find((f) => /mail/i.test(f.k) && f.v)?.v || fcur.fields.find((f) => /pseudo/i.test(f.k) && f.v)?.v || fcur.title || '').split(/[,;]/)[0].trim();
       if (!q) return toast('Remplis d\'abord un nom, un email ou un pseudo');
@@ -1616,13 +1657,17 @@ async function saveFiche() {
     fcur.events = fcur.events.filter((ev) => ev.t.trim());
     fcur.relatives = fcur.relatives.filter((r) => r.name.trim() || r.to);
     fcur.updated = Date.now();
+    const what = ficheDiff(prev ? ficheCache.get(prev.rid) : null, fcur);
+    fcur.history = [{ at: fcur.updated, by: me?.account?.name || (me?.owner ? 'owner' : 'moi'), what }, ...(fcur.history || [])].slice(0, 100);
     const data = structuredClone(fcur);
     const file = new File([JSON.stringify(data)], `${data.title.trim().slice(0, 80)}.fiche`, { type: FICHE_MIME });
     const el = document.createElement('div');
     el.innerHTML = '<span class="job-pct"></span><span class="job-bar"><i></i></span>';
     const id = await upload({ file, el, tags: data.tags || [], extra: { fiche: { uid: data.uid, type: data.type } } });
     ficheCache.set(id, data);
-    if (prev?.pub) await api(`/api/files/${id}`, { method: 'PATCH', body: JSON.stringify({ pub: true }) });
+    // équipe : la nouvelle version garde les mêmes membres (l'auteur de l'ancienne version en fait partie)
+    const team = prev ? teamOf(prev).filter((x) => !(me?.account && x === me.account.id)) : [];
+    if (prev?.pub || team.length) await api(`/api/files/${id}`, { method: 'PATCH', body: JSON.stringify({ ...(prev?.pub ? { pub: true } : {}), ...(team.length ? { sh: team } : {}) }) });
     if (prev) await api(`/api/files/${prev.rid}`, { method: 'DELETE' }).catch(() => {});
     fdirty = false;
     await refresh();
@@ -1634,7 +1679,7 @@ async function pubFiche() {
   const m = fiches.find((x) => x.uid === fcur?.uid); if (!m) return;
   if (fdirty) return toast('Enregistre d\'abord tes modifications');
   const next = !m.pub;
-  await api(`/api/files/${m.rid}`, { method: 'PATCH', body: JSON.stringify({ pub: next }) });
+  await api(`/api/files/${m.rid}`, { method: 'PATCH', body: JSON.stringify({ pub: next, kind: 'fiche' }) });
   setPubLocal(m.rid, next);
   toast(next ? 'Fiche publiée : visible par tous les connectés' : 'Fiche redevenue privée');
   drawFicheEditor();
@@ -1659,6 +1704,129 @@ async function delFiche() {
   fcur = null; fdirty = false; toast('Fiche supprimée');
   await refresh(); drawFicheEditor();
 }
+// ---------- équipe, historique, frise, rapport ----------
+const isAcc = (x) => /^a[0-9a-f]{8}$/.test(x || '');
+/** Membres d'une fiche : son auteur (si c'est un compte) + les membres ajoutés. */
+const teamOf = (m) => [...new Set([m.o, ...(m.sh || [])].filter(isAcc))];
+const teamNames = new Map();
+async function fillTeamNames(meta) {
+  const ids = teamOf(meta).filter((x) => !teamNames.has(x));
+  if (ids.length) Object.entries(await api('/api/users/names', { method: 'POST', body: JSON.stringify({ ids }) }).catch(() => ({}))).forEach(([k, v]) => teamNames.set(k, v));
+  for (const el of document.querySelectorAll('#fiche-edit [data-tname]')) el.textContent = teamNames.get(el.dataset.tname) || el.dataset.tname;
+}
+function teamHtml(meta, ro) {
+  const team = teamOf(meta);
+  const hist = fcur.history || [];
+  return `<div class="team">
+      <div class="team-list">${team.length > 1 ? team.map((id) => `<span class="team-m"><b data-tname="${esc(id)}">${esc(teamNames.get(id) || '…')}</b>${!ro && id !== meta.o ? `<button class="icon" data-teamdel="${esc(id)}" aria-label="Retirer de l'équipe">×</button>` : ''}</span>`).join('') : '<span class="muted">Personne d\'autre : fiche à toi seul (ajoute un membre ci-dessous).</span>'}</div>
+      ${ro || !me?.account ? '' : `<div class="team-add"><input data-teamname placeholder="pseudo Discord d'un membre" aria-label="Pseudo du membre" spellcheck="false"><button class="btn small" data-fe="teamadd">ajouter à l'équipe</button></div>
+      <p class="muted">Les membres de l'équipe lisent et modifient cette fiche (même privée). Chaque enregistrement est noté ci-dessous.</p>`}
+    </div>
+    <ol class="hist">${hist.slice(0, 15).map((h) => `<li><time>${new Date(h.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</time><b>${esc(h.by)}</b><span>${esc(h.what)}</span></li>`).join('') || '<li class="muted">Pas encore d\'historique (il commence au prochain enregistrement).</li>'}</ol>`;
+}
+async function teamAdd() {
+  const meta = fiches.find((x) => x.uid === fcur?.uid); if (!meta) return;
+  const name = $('#fiche-edit [data-teamname]').value.trim(); if (!name) return;
+  try {
+    const u = await api(`/api/users/find?name=${encodeURIComponent(name)}`);
+    if (teamOf(meta).includes(u.id)) return toast('Déjà dans l\'équipe');
+    const sh = [...new Set([...(meta.sh || []), u.id])];
+    await api(`/api/files/${meta.rid}`, { method: 'PATCH', body: JSON.stringify({ sh }) });
+    meta.sh = sh; teamNames.set(u.id, u.name);
+    const f = files.find((x) => x.id === meta.rid); if (f) f.sh = sh;
+    toast(`${u.name} peut maintenant lire et modifier cette fiche`); drawFicheEditor();
+  } catch (err) { toast(err.message); }
+}
+async function teamDel(id) {
+  const meta = fiches.find((x) => x.uid === fcur?.uid); if (!meta) return;
+  const sh = (meta.sh || []).filter((x) => x !== id);
+  try {
+    await api(`/api/files/${meta.rid}`, { method: 'PATCH', body: JSON.stringify({ sh }) });
+    meta.sh = sh; const f = files.find((x) => x.id === meta.rid); if (f) f.sh = sh;
+    toast('Retiré de l\'équipe'); drawFicheEditor();
+  } catch (err) { toast(err.message); }
+}
+/** Résumé d'un enregistrement : ce qui a changé depuis la version précédente. */
+function ficheDiff(a, b) {
+  if (!a) return 'création de la fiche';
+  const out = [];
+  if (a.title !== b.title) out.push(`titre « ${b.title} »`);
+  if ((a.subtitle || '') !== (b.subtitle || '')) out.push('résumé');
+  if (a.status !== b.status) out.push(`statut ${FSTATUS.find(([k]) => k === b.status)?.[1] || b.status}`);
+  if (a.type !== b.type) out.push(`type ${ftype(b.type).label}`);
+  const fa = new Map((a.fields || []).map((f) => [f.k, f.v])), fb = new Map((b.fields || []).map((f) => [f.k, f.v]));
+  const ch = [...new Set([...fa.keys(), ...fb.keys()])].filter((k) => k && fa.get(k) !== fb.get(k));
+  if (ch.length) out.push(`champs : ${ch.slice(0, 5).join(', ')}${ch.length > 5 ? '…' : ''}`);
+  for (const [k, l] of [['notes', 'notes'], ['tags', 'tags'], ['relatives', 'proches'], ['accounts', 'comptes'], ['events', 'chronologie'], ['sources', 'sources'], ['files', 'fichiers liés'], ['links', 'liens'], ['photo', 'photo']]) {
+    if (JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)) out.push(l);
+  }
+  return out.join(' · ') || 'aucun changement visible';
+}
+/** Date lisible dans un texte : 2021-03-04, 04/03/2021, 2021-03, 2021. */
+function parseDate(v) {
+  const t = String(v || '').trim();
+  let m;
+  if ((m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(t))) return { d: new Date(Date.UTC(+m[1], +m[2] - 1, +(m[3] || 1))), label: t.slice(0, m[3] ? 10 : 7) };
+  if ((m = /^(\d{1,2})[/.](\d{1,2})[/.](\d{4})/.exec(t))) return { d: new Date(Date.UTC(+m[3], +m[2] - 1, +m[1])), label: `${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}/${m[3]}` };
+  if ((m = /^(1[89]\d{2}|20\d{2})$/.exec(t))) return { d: new Date(Date.UTC(+m[1], 0, 1)), label: m[1] };
+  return null;
+}
+/** Frise : événements de la chronologie + champs datés (naissance, création…), sur une ligne de temps. */
+function friseHtml(f) {
+  const pts = [];
+  for (const ev of f.events || []) { const p = parseDate(ev.d); if (p && ev.t) pts.push({ ...p, t: ev.t, k: 'ev' }); }
+  for (const fl of f.fields || []) { const p = parseDate(fl.v); if (p && fl.k) pts.push({ ...p, t: fl.k, k: 'field' }); }
+  if (pts.length < 2) return '';
+  pts.sort((a, b) => a.d - b.d);
+  const t0 = +pts[0].d, t1 = +pts[pts.length - 1].d, span = t1 - t0 || 1;
+  const y0 = pts[0].d.getUTCFullYear(), y1 = pts[pts.length - 1].d.getUTCFullYear();
+  const step = Math.max(1, Math.ceil((y1 - y0 + 1) / 8));
+  const years = [];
+  for (let y = y0; y <= y1 + 1; y += step) { const x = (Date.UTC(y, 0, 1) - t0) / span; if (x >= 0 && x <= 1) years.push([y, x]); }
+  return `<div class="frise" role="list">
+    <div class="frise-line"></div>
+    ${years.map(([y, x]) => `<span class="frise-y" style="left:${(x * 100).toFixed(2)}%">${y}</span>`).join('')}
+    ${pts.map((p, i) => { const x = (p.d - t0) / span; return `<div class="frise-pt ${p.k} ${i % 2 ? 'down' : 'up'}${x < 0.15 ? ' edge-l' : x > 0.85 ? ' edge-r' : ''}" role="listitem" style="left:${(x * 100).toFixed(2)}%"><i></i><span><b>${esc(p.label)}</b>${esc(p.t)}</span></div>`; }).join('')}
+  </div>`;
+}
+/** Rapport PDF : une page propre, imprimée par le navigateur (« Enregistrer en PDF »). */
+function reportFiche() {
+  if (!fcur) return;
+  const f = fcur, ty = ftype(f.type);
+  const brain = $('#fe-brain canvas');
+  const img = brain ? (() => { try { return brain.toDataURL('image/png'); } catch { return ''; } })() : '';
+  const sec = (t, inner) => (inner ? `<section><h2>${t}</h2>${inner}</section>` : '');
+  const rows = (list) => (list.length ? `<table>${list.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>` : '');
+  const links = f.links.map((l) => [l.rel || 'lié à', fiches.find((x) => x.uid === l.to)?.data.title || 'fiche']);
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${esc(f.title)} · rapport AXHUB</title>
+    <style>
+      *{box-sizing:border-box} body{font:12pt/1.45 -apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:0;padding:28px 34px}
+      header{display:flex;gap:18px;align-items:center;border-bottom:2px solid #111;padding-bottom:14px;margin-bottom:10px}
+      header img{width:84px;height:84px;object-fit:cover;border-radius:10px} .badge{display:inline-block;padding:2px 8px;border:1px solid #999;border-radius:99px;font-size:9pt;margin-right:6px}
+      h1{margin:0;font-size:22pt} .sub{color:#555;margin:2px 0 6px} h2{font-size:12pt;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid #ccc;padding-bottom:3px;margin:18px 0 8px}
+      table{width:100%;border-collapse:collapse} th{text-align:left;width:32%;color:#555;font-weight:600;vertical-align:top} th,td{padding:4px 6px;border-bottom:1px solid #eee;overflow-wrap:anywhere}
+      .notes{white-space:pre-wrap} .brain{width:100%;max-height:420px;object-fit:contain;border:1px solid #ddd;border-radius:8px}
+      footer{margin-top:24px;color:#777;font-size:9pt;border-top:1px solid #ccc;padding-top:6px} section{break-inside:avoid}
+      @page{margin:14mm}
+    </style></head><body>
+    <header>${f.photo ? `<img src="${esc(f.photo)}" alt="">` : ''}<div><h1>${esc(f.title)}</h1>${f.subtitle ? `<p class="sub">${esc(f.subtitle)}</p>` : ''}
+      <span class="badge">${esc(ty.label)}</span><span class="badge">${esc(FSTATUS.find(([k]) => k === f.status)?.[1] || '')}</span>${(f.tags || []).map((t) => `<span class="badge">#${esc(t)}</span>`).join('')}</div></header>
+    ${sec('Informations', rows(f.fields.filter((x) => x.v.trim()).map((x) => [x.k, x.v])))}
+    ${sec('Proches &amp; relations', rows(f.relatives.map((r) => [r.role || 'proche', [r.name || fiches.find((x) => x.uid === r.to)?.data.title, r.note].filter(Boolean).join(' — ')])))}
+    ${sec('Comptes en ligne', rows(f.accounts.map((a) => [a.p, a.u])))}
+    ${sec('Chronologie', rows([...f.events].sort((a, b) => String(a.d).localeCompare(String(b.d))).map((e) => [e.d || '?', e.t])))}
+    ${sec('Liens', rows(links))}
+    ${sec('Notes', f.notes ? `<p class="notes">${esc(f.notes)}</p>` : '')}
+    ${sec('Sources &amp; archives', rows(f.sources.map((u, i) => [`#${i + 1}`, u])))}
+    ${img ? sec('Carte (cerveau)', `<img class="brain" src="${img}" alt="">`) : ''}
+    ${sec('Historique', rows((f.history || []).slice(0, 20).map((h) => [`${new Date(h.at).toLocaleString('fr-FR')} · ${h.by}`, h.what])))}
+    <footer>Rapport généré le ${new Date().toLocaleString('fr-FR')} · AXHUB · document confidentiel</footer>
+    <script>onload=()=>setTimeout(()=>print(),300)<\/script></body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) return toast('Autorise les fenêtres pop-up pour générer le rapport');
+  w.document.write(html); w.document.close();
+}
+
 function exportFiche() {
   const d = fcur, ty = ftype(d.type);
   const md = [`# ${d.title || 'Sans titre'}`, d.subtitle ? `_${d.subtitle}_` : '', `Type : ${ty.label}`, '',
@@ -2377,7 +2545,13 @@ function drawAccount() {
       ['Recherches OSINT', `${me.osint.used} aujourd'hui · ${lim(me.osint.limit, (v) => `${v} par jour`)}`],
       ['Outils OSINT', me.tools == null ? 'tous' : `${me.tools} sur ${TOOLS.length}`],
     ];
-  box.innerHTML = `
+  const sync = acc
+    ? `<section class="acc-card acc-wide sync ${acc.discord ? 'ok' : 'warn'}"><h3>${acc.discord ? '☁ Tes données suivent ton compte' : '⚠ Compte pas encore relié à Discord'}</h3>
+        <p>${acc.discord
+    ? 'Fichiers, fiches, archives et surveillances sont rangés (chiffrés) sur ton compte, pas dans ce navigateur : sur n\'importe quel appareil, ta clé suffit pour tout retrouver. Clé perdue ? <code>/cle</code> sur le bot t\'en redonne une, rien n\'est perdu.'
+    : 'Tes données sont bien sur ton compte, mais <b>si tu perds ta clé sans l\'avoir relié, tout est perdu</b> : personne ne peut te la redonner. Relie-le maintenant : <code>/lier</code> sur le bot avec ta clé.'}</p></section>`
+    : '<section class="acc-card acc-wide sync warn"><h3>⚠ Connexion avec un pass seul</h3><p>Crée un compte (clé AXK-…) puis attache ce pass avec <code>/forfait</code> : tes fichiers et fiches suivront ton compte et pourront être récupérés avec <code>/cle</code>.</p></section>';
+  box.innerHTML = `${sync}
     <section class="acc-card acc-hero tier-${esc(me.tier)}">
       <div><span class="acc-k">${acc?.name ? esc(acc.name) : 'Ton compte'}</span><h2>${esc(me.label)}</h2><p>${me.owner ? 'Tu gères les pass avec /pass sur le bot.' : me.nopass ? 'Gratuit, sans limite de durée. Pro ou Ultime : /forfait sur le bot avec un pass.' : me.expires ? `Valable encore ${fmtLeftDays(me.expires)}.` : 'Valable à vie.'}</p></div>
       ${me.quota ? `<div class="ring" style="--p:${pct.toFixed(1)}"><b>${Math.round(pct)} %</b><span>espace</span></div>` : ''}
@@ -2390,15 +2564,288 @@ function drawAccount() {
     <section class="acc-card"><h3>Sécurité</h3>
       <p class="muted">Tes fichiers sont chiffrés dans ton navigateur avant l'envoi. Session : ${session?.remember ? 'gardée sur cet appareil (24 h max)' : 'oubliée à la fermeture de l\'onglet'}. Clé perdue ou volée ? <code>/cle</code> sur le bot.</p>
       <div class="acc-actions"><button class="btn small" data-logout>Se déconnecter</button></div>
-    </section>`;
+    </section>
+    ${acc ? settingsCard() + referralCard() : ''}`;
 }
+$('#account').addEventListener('change', async (e) => {
+  const t = e.target.closest('[data-set]'); if (!t) return;
+  t.disabled = true;
+  try {
+    me.settings = await api('/api/settings', { method: 'POST', body: JSON.stringify({ [t.dataset.set]: t.checked }) });
+    toast(t.dataset.set === 'a2f' ? (t.checked ? '🛡 A2F activée : la prochaine connexion se confirmera dans tes MP Discord' : 'A2F désactivée') : 'Réglage enregistré');
+  } catch (err) { t.checked = !t.checked; toast(err.message); }
+  finally { t.disabled = false; }
+});
 $('#account').addEventListener('click', (e) => {
+  const cp = e.target.closest('[data-copyref]');
+  if (cp) navigator.clipboard.writeText(cp.dataset.copyref).then(() => toast('Lien copié'), () => toast(cp.dataset.copyref));
   if (e.target.closest('[data-logout]')) logout();
   const t = e.target.closest('[data-goto-tab]'); if (t) setTab(t.dataset.gotoTab);
 });
 
+// ---------- surveillance (onglet Outils) ----------
+let watchKinds = null, watches = [];
+const WATCH_PH = { page: 'https://exemple.com/page', dns: 'exemple.com', cert: 'exemple.com', cve: 'mot-clé (ex : wordpress, fortinet)' };
+const ago = (t) => {
+  if (!t) return 'jamais';
+  const s = Math.floor(Date.now() / 1000) - t;
+  return s < 60 ? 'à l\'instant' : s < 3600 ? `il y a ${Math.floor(s / 60)} min` : s < 86400 ? `il y a ${Math.floor(s / 3600)} h` : `il y a ${Math.floor(s / 86400)} j`;
+};
+async function loadWatches() {
+  if (!me?.account) { $('#watch-list').innerHTML = '<p class="muted">La surveillance est liée à un compte : crée-en un (clé AXK-…).</p>'; $('#watch-form').hidden = true; return; }
+  $('#watch-form').hidden = false;
+  try {
+    const d = await api('/api/watches');
+    watches = d.list;
+    if (!watchKinds) {
+      watchKinds = d.kinds;
+      const sel = $('#watch-form [name=kind]');
+      sel.innerHTML = Object.entries(d.kinds).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('');
+      sel.addEventListener('change', () => { $('#watch-form [name=target]').placeholder = WATCH_PH[sel.value]; });
+    }
+    drawWatches();
+  } catch (err) { $('#watch-list').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+}
+function drawWatches() {
+  const lim = me?.watches;
+  $('#watch-count').textContent = `${watches.length}${lim != null ? ` / ${lim}` : ''}`;
+  $('#watch-list').innerHTML = watches.length ? watches.map((w) => `<article class="watch-item${w.error ? ' err' : ''}">
+      <span class="watch-kind">${esc(watchKinds?.[w.kind] || w.kind)}</span>
+      <div class="watch-main"><b>${esc(w.label || w.target)}</b>${w.label ? `<code>${esc(w.target)}</code>` : ''}
+        <p class="muted">${w.error ? `⚠ ${esc(w.error)}` : esc(w.summary || '')}</p></div>
+      <div class="watch-meta"><span>vérifié ${ago(w.checked)}</span><span class="${w.changed ? 'chg' : ''}">${w.changed ? `changé ${ago(w.changed)}` : 'aucun changement'}</span></div>
+      <div class="watch-act"><button class="btn small" data-wcheck="${w.id}">vérifier</button><button class="icon" data-wdel="${w.id}" aria-label="Arrêter de surveiller">×</button></div>
+    </article>`).join('') : '<p class="muted watch-empty">Rien de surveillé. Exemples : la page d\'un profil, les DNS d\'un domaine (changement d\'hébergeur, de mails), les nouveaux certificats d\'un domaine (nouveaux sous-domaines), les nouvelles CVE sur un logiciel.</p>';
+}
+$('#watch-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button'), msg = $('#watch-msg');
+  btn.disabled = true; msg.className = 'msg'; msg.textContent = '> première vérification…';
+  try {
+    const w = await api('/api/watches', { method: 'POST', body: JSON.stringify({ kind: f.kind.value, target: f.target.value, label: f.label.value }) });
+    watches.unshift(w); drawWatches();
+    msg.textContent = w.error ? `> ajouté, mais la première vérification a échoué : ${w.error}` : '> surveillance active : état de référence enregistré';
+    f.target.value = ''; f.label.value = '';
+  } catch (err) { msg.className = 'msg err'; msg.textContent = `> ${err.message}`; }
+  finally { btn.disabled = false; }
+});
+$('#watch-list').addEventListener('click', async (e) => {
+  const c = e.target.closest('[data-wcheck]'), d = e.target.closest('[data-wdel]');
+  if (c) {
+    c.disabled = true; c.textContent = '…';
+    try {
+      const w = await api(`/api/watches/${c.dataset.wcheck}/check`, { method: 'POST', body: '{}' });
+      watches = watches.map((x) => (x.id === w.id ? w : x)); drawWatches();
+      toast(w.change ? `Changement : ${w.change}` : w.error ? `Erreur : ${w.error}` : 'Aucun changement');
+    } catch (err) { toast(err.message); c.disabled = false; c.textContent = 'vérifier'; }
+  }
+  if (d) {
+    await api(`/api/watches/${d.dataset.wdel}`, { method: 'DELETE' }).catch((err) => toast(err.message));
+    watches = watches.filter((x) => x.id !== d.dataset.wdel); drawWatches();
+  }
+});
+
+// ---------- panneau owner ----------
+const adm = { passes: [], users: [], promos: [], stats: null, offers: null };
+const tierName = (k) => ({ basique: 'Basique', pro: 'Pro', ultime: 'Ultime', owner: 'Owner' }[k] || k);
+const fdate = (t) => (t ? new Date(t * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: '2-digit' }) : '—');
+async function loadAdmin() {
+  if (!me?.owner) return;
+  $('#adm-kpis').innerHTML = '<p class="muted">chargement…</p>';
+  try {
+    [adm.stats, adm.passes, adm.users, adm.promos, adm.offers] = await Promise.all(['stats', 'passes', 'users', 'promos', 'offers'].map((x) => api(`/api/owner/${x}`)));
+    drawAdmin();
+  } catch (err) { $('#adm-kpis').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+}
+function drawAdmin() {
+  const st = adm.stats;
+  const by = Object.fromEntries(st.byTier.map((x) => [x.tier, x.n]));
+  const k = (l, v, sub = '') => `<div class="kpi"><span class="kpi-l">${l}</span><b>${v}</b><span class="kpi-s">${sub}</span></div>`;
+  $('#adm-kpis').innerHTML = k('Comptes', st.users, `${st.linked} reliés au bot · +${st.newUsers7} en 7 j`)
+    + k('Pass actifs', st.passesActive, ['pro', 'ultime', 'basique'].map((t) => `${tierName(t)} ${by[t] || 0}`).join(' · '))
+    + k('Pass créés (30 j)', st.passes30, `${st.a2f} comptes en A2F`)
+    + k('Fichiers', st.files, `${formatSize(st.bytes)} · ${st.pub} publiés · ${st.watches} surveillances`);
+  drawAdmPasses(); drawAdmUsers(); drawAdmPromos(); drawAdmShop();
+}
+const userName = (id) => adm.users.find((u) => u.id === id)?.name || id;
+function drawAdmPasses() {
+  const q = $('#adm-pass-q').value.trim().toLowerCase();
+  const rows = adm.passes.filter((p) => !q || [p.id, p.note, p.tier, p.status, p.account && userName(p.account)].join(' ').toLowerCase().includes(q));
+  $('#adm-passes').innerHTML = rows.length ? `<table><thead><tr><th>id</th><th>niveau</th><th>statut</th><th>fin</th><th>compte</th><th>note</th><th></th></tr></thead><tbody>${rows.map((p) => `<tr>
+    <td><code>${esc(p.id)}</code></td>
+    <td><select data-ptier="${p.id}" aria-label="Niveau">${['basique', 'pro', 'ultime'].map((t) => `<option value="${t}" ${p.tier === t ? 'selected' : ''}>${tierName(t)}</option>`).join('')}</select></td>
+    <td><span class="st st-${p.active ? 'ok' : 'off'}">${esc(p.status)}</span></td>
+    <td>${p.expires ? `${fdate(p.expires)}` : 'à vie'}</td>
+    <td>${p.account ? esc(userName(p.account)) : '<span class="muted">—</span>'}</td>
+    <td class="wrap">${esc(p.note || '')}</td>
+    <td class="acts"><select data-pext="${p.id}" aria-label="Prolonger"><option value="">prolonger…</option><option value="1j">+1 jour</option><option value="7j">+1 semaine</option><option value="30j">+1 mois</option><option value="vie">à vie</option></select><button class="icon del" data-pdel="${p.id}" aria-label="Supprimer le pass">✕</button></td>
+  </tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun pass.</p>';
+}
+function drawAdmUsers() {
+  const q = $('#adm-user-q').value.trim().toLowerCase();
+  const rows = adm.users.filter((u) => !q || `${u.name} ${u.id}`.toLowerCase().includes(q));
+  $('#adm-users').innerHTML = rows.length ? `<table><thead><tr><th>pseudo</th><th>id</th><th>niveau</th><th>Discord</th><th>A2F</th><th>filleuls</th><th>créé</th><th></th></tr></thead><tbody>${rows.map((u) => `<tr>
+    <td><b>${esc(u.name || '—')}</b></td><td><code>${esc(u.id)}</code></td>
+    <td>${tierName(u.tierKey)}${u.pass && !u.pass.active ? ` <span class="muted">(pass ${esc(u.pass.status)})</span>` : ''}</td>
+    <td>${u.discord ? '✓' : '—'}</td><td>${u.a2f ? '🛡' : '—'}</td><td>${u.refsOk || 0}</td><td>${fdate(u.created)}</td>
+    <td class="acts">${u.owner ? '' : `<button class="icon del" data-udel="${u.id}" aria-label="Supprimer le compte">✕</button>`}</td>
+  </tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun compte.</p>';
+}
+function drawAdmPromos() {
+  $('#adm-promos').innerHTML = adm.promos.length ? `<table><thead><tr><th>code</th><th>réduction</th><th>utilisations</th><th>fin</th><th></th></tr></thead><tbody>${adm.promos.map((p) => `<tr class="${p.valid ? '' : 'dim'}">
+    <td><code>${esc(p.code)}</code></td><td>−${p.pct} %</td><td>${p.used}${p.max ? ` / ${p.max}` : ''}</td><td>${p.expires ? fdate(p.expires) : '—'}</td>
+    <td class="acts"><button class="btn small" data-puse="${esc(p.code)}" ${p.valid ? '' : 'disabled'} title="Compter une utilisation (paiement reçu)">+1</button><button class="icon del" data-prdel="${esc(p.code)}" aria-label="Supprimer">✕</button></td>
+  </tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun code promo.</p>';
+}
+function drawAdmShop() {
+  const f = $('#adm-shop-form'), o = adm.offers;
+  f.intro.value = o.intro || ''; f.payment.value = o.payment || ''; f.discord.value = o.discord || '';
+  $('#adm-prices').innerHTML = `<table><thead><tr><th></th>${o.durations.map((d) => `<th>${esc(d.label)}</th>`).join('')}</tr></thead><tbody>${['pro', 'ultime', 'basique'].map((t) => `<tr><th>${tierName(t)}${o.tiers[t]?.free ? ' <small class="muted">(gratuit)</small>' : ''}</th>${o.durations.map((d) => `<td><input data-price="${t}:${d.key}" value="${esc(o.prices?.[t]?.[d.key] || '')}" placeholder="—" aria-label="Prix ${tierName(t)} ${esc(d.label)}"></td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+async function admDo(fn, ok) {
+  try { await fn(); if (ok) toast(ok); await loadAdmin(); } catch (err) { toast(err.message); }
+}
+$('#adm-pass-q').addEventListener('input', drawAdmPasses);
+$('#adm-user-q').addEventListener('input', drawAdmUsers);
+$('#adm-pass-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    const p = await api('/api/owner/passes', { method: 'POST', body: JSON.stringify({ tier: f.tier.value, duration: f.duration.value, note: f.note.value }) });
+    const box = $('#adm-newpass');
+    const msg = `Ton pass AXHUB (${tierName(p.tier)}) :\n${p.key}\nSite : ${location.origin}${location.pathname}\nCrée ton compte sur le site, /lier sur le bot, puis /forfait avec ce pass.`;
+    box.hidden = false;
+    box.innerHTML = `<code>${esc(p.key)}</code><button class="btn small" data-copymsg>copier le message pour l'acheteur</button>`;
+    box.querySelector('[data-copymsg]').onclick = () => navigator.clipboard.writeText(msg).then(() => toast('Message copié'), () => toast(p.key));
+    f.note.value = '';
+    adm.passes = await api('/api/owner/passes'); drawAdmPasses();
+    toast('Pass créé : il ne sera plus affiché, copie-le maintenant');
+  } catch (err) { toast(err.message); }
+});
+$('#adm-passes').addEventListener('change', (e) => {
+  const t = e.target.closest('[data-ptier]'), x = e.target.closest('[data-pext]');
+  if (t) admDo(() => api(`/api/owner/passes/${t.dataset.ptier}`, { method: 'PATCH', body: JSON.stringify({ tier: t.value }) }), 'Niveau changé');
+  if (x && x.value) admDo(() => api(`/api/owner/passes/${x.dataset.pext}`, { method: 'PATCH', body: JSON.stringify({ duration: x.value }) }), 'Pass prolongé');
+});
+$('#adm-passes').addEventListener('click', (e) => {
+  const d = e.target.closest('[data-pdel]');
+  if (d && confirm(`Supprimer le pass ${d.dataset.pdel} ? L'accès est coupé tout de suite.`)) admDo(() => api(`/api/owner/passes/${d.dataset.pdel}`, { method: 'DELETE' }), 'Pass supprimé');
+});
+$('#adm-users').addEventListener('click', (e) => {
+  const d = e.target.closest('[data-udel]');
+  if (d && confirm('Supprimer ce compte ? Sa clé ne marchera plus (ses fichiers restent sur le stockage).')) admDo(() => api(`/api/owner/users/${d.dataset.udel}`, { method: 'DELETE' }), 'Compte supprimé');
+});
+$('#adm-promo-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target;
+  admDo(async () => {
+    await api('/api/owner/promos', { method: 'POST', body: JSON.stringify({ code: f.code.value, pct: f.pct.value, max: f.max.value || null, days: f.days.value || null }) });
+    f.reset();
+  }, 'Code promo créé');
+});
+$('#adm-promos').addEventListener('click', (e) => {
+  const u = e.target.closest('[data-puse]'), d = e.target.closest('[data-prdel]');
+  if (u) admDo(() => api(`/api/owner/promos/${u.dataset.puse}/use`, { method: 'POST', body: '{}' }), 'Utilisation comptée');
+  if (d && confirm(`Supprimer le code ${d.dataset.prdel} ?`)) admDo(() => api(`/api/owner/promos/${d.dataset.prdel}`, { method: 'DELETE' }), 'Code supprimé');
+});
+$('#adm-shop-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, msg = $('#adm-shop-msg');
+  msg.className = 'msg'; msg.textContent = '> enregistrement…';
+  try {
+    await api('/api/owner/shop', { method: 'POST', body: JSON.stringify({ intro: f.intro.value, payment: f.payment.value, discord: f.discord.value }) });
+    for (const inp of f.querySelectorAll('[data-price]')) {
+      const [tier, duration] = inp.dataset.price.split(':');
+      if ((adm.offers.prices?.[tier]?.[duration] || '') !== inp.value.trim()) await api('/api/owner/shop', { method: 'POST', body: JSON.stringify({ price: { tier, duration, price: inp.value } }) });
+    }
+    msg.textContent = '> boutique enregistrée : visible tout de suite sur le site et dans /acheter';
+    adm.offers = await api('/api/owner/offers'); loadOffers();
+  } catch (err) { msg.className = 'msg err'; msg.textContent = `> ${err.message}`; }
+});
+
+// ---------- réglages : A2F et notifications ----------
+const SETTING_ROWS = [
+  ['a2f', 'Double sécurité (A2F)', 'Chaque connexion avec ta clé doit être confirmée par un bouton que le bot t\'envoie en MP. Une clé volée ne suffit plus.'],
+  ['nExp', 'Fin de forfait', 'MP 3 jours avant la fin de ton pass.'],
+  ['nDevice', 'Nouvel appareil', 'MP quand ton compte est ouvert depuis un navigateur jamais vu.'],
+  ['nWatch', 'Surveillance', 'MP quand une page, un domaine ou une CVE que tu surveilles change.'],
+  ['nPub', 'Fiches publiées', 'MP quand un membre publie une nouvelle fiche.'],
+  ['nRef', 'Parrainage', 'MP quand un filleul prend un forfait.'],
+];
+function settingsCard() {
+  const st = me.settings || {};
+  const linked = me.account?.discord;
+  return `<section class="acc-card acc-wide"><h3>Paramètres · sécurité &amp; notifications</h3>
+    ${linked ? '' : '<p class="tr-warn">Relie d\'abord ton compte au bot (<code>/lier</code>) : c\'est lui qui envoie la confirmation A2F et les MP.</p>'}
+    <div class="set-list">${SETTING_ROWS.map(([k, t, d]) => `<label class="set-row${k === 'a2f' ? ' set-a2f' : ''}">
+      <span><b>${t}</b><small>${d}</small></span>
+      <input type="checkbox" class="switch" data-set="${k}" ${st[k] ? 'checked' : ''} ${!linked && k === 'a2f' && !st.a2f ? 'disabled' : ''}></label>`).join('')}</div>
+    <p class="muted">Les MP désactivés restent visibles dans la cloche 🔔 en haut à droite. Sur Discord : <code>/a2f</code> active ou coupe aussi l'A2F.</p>
+  </section>`;
+}
+function referralCard() {
+  const r = me.referral || {};
+  const link = `${location.origin}${location.pathname}?ref=${r.id}`;
+  const bonus = r.bonus && r.bonus * 1000 > Date.now();
+  return `<section class="acc-card acc-wide"><h3>Parrainage</h3>
+    <p class="muted">Partage ton lien. Quand <b>3 filleuls</b> créent leur compte avec et attachent un pass, tu gagnes <b>7 jours de Pro</b> (cumulables).</p>
+    <div class="key-out"><code>${esc(link)}</code><button class="btn small" data-copyref="${esc(link)}">copier</button></div>
+    <div class="ref-meter"><div class="ref-dots">${[0, 1, 2].map((i) => `<i class="${i < (r.ok || 0) % 3 ? 'on' : ''}"></i>`).join('')}</div>
+      <span><b>${r.ok || 0}</b> filleul${(r.ok || 0) > 1 ? 's' : ''} actif${(r.ok || 0) > 1 ? 's' : ''} · prochaine semaine de Pro dans ${3 - ((r.ok || 0) % 3)}${bonus ? ` · <b>Pro offert jusqu'au ${new Date(r.bonus * 1000).toLocaleDateString('fr-FR')}</b>` : ''}</span></div>
+  </section>`;
+}
+
+// ---------- cloche : notifications du compte ----------
+function drawBellCount(n) {
+  const b = $('#bell-n');
+  b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n);
+  $('#bell').closest('.bell-wrap').hidden = !me?.account;
+}
+const EV_ICON = { expiry: '⏳', device: '🔐', watch: '👁', pub: '📄', ref: '🎁', info: 'ℹ' };
+async function openBell() {
+  const panel = $('#bell-panel'), list = $('#bell-list');
+  panel.hidden = false; $('#bell').setAttribute('aria-expanded', 'true');
+  list.innerHTML = '<li class="muted">chargement…</li>';
+  try {
+    const evs = await api('/api/events');
+    list.innerHTML = evs.length ? evs.map((ev) => `<li class="${ev.seen ? '' : 'unread'}"><span class="bell-ico">${EV_ICON[ev.kind] || '•'}</span><span><span class="bell-t">${esc(ev.text.replace(/^\S+\s/, ''))}</span><time>${new Date(ev.created * 1000).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</time></span></li>`).join('')
+      : '<li class="muted bell-empty">Rien pour l\'instant. Les fins de forfait, nouvelles connexions et surveillances arrivent ici.</li>';
+    if (evs.some((e) => !e.seen)) { await api('/api/events/seen', { method: 'POST', body: '{}' }); drawBellCount(0); }
+  } catch (err) { list.innerHTML = `<li class="muted">${esc(err.message)}</li>`; }
+}
+function closeBell() { $('#bell-panel').hidden = true; $('#bell').setAttribute('aria-expanded', 'false'); }
+$('#bell').addEventListener('click', (e) => { e.stopPropagation(); if ($('#bell-panel').hidden) openBell(); else closeBell(); });
+document.addEventListener('click', (e) => { if (!e.target.closest('.bell-wrap')) closeBell(); });
+$('#bell-settings').addEventListener('click', () => { closeBell(); setTab('account'); });
+// nouvelles notifications : vérifiées toutes les 2 min tant que l'onglet est visible
+setInterval(async () => {
+  if (!session || !me?.account || document.hidden) return;
+  try { const m2 = await api('/api/me'); me.unread = m2.unread; drawBellCount(m2.unread || 0); } catch {}
+}, 120e3);
+
 // ---------- tarifs (page d'accueil) ----------
-let shop = null, shopDur = local.get('vault.dur', '30j');
+let shop = null, shopDur = local.get('vault.dur', '30j'), promo = null;
+/** Applique une réduction à un prix affiché comme « 10 € », « 4.99$ », « 0,002 BTC ». */
+function discounted(price, pct) {
+  const m = /(\d+(?:[.,]\d+)?)/.exec(price);
+  if (!m) return null;
+  const n = Number(m[1].replace(',', '.')) * (1 - pct / 100);
+  const dec = (m[1].split(/[.,]/)[1] || '').length;
+  const out = n.toFixed(Math.max(dec, n % 1 ? 2 : 0)).replace('.', m[1].includes(',') ? ',' : '.');
+  return price.replace(m[1], out);
+}
+$('#promo-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = $('#promo-in').value.trim(), msg = $('#promo-msg');
+  if (!code) { promo = null; msg.textContent = ''; drawOffers(); return; }
+  try {
+    const r = await fetch(`${API}/api/promo?code=${encodeURIComponent(code)}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Code invalide');
+    promo = d; msg.className = 'promo-msg ok'; msg.textContent = `−${d.pct} % appliqué : donne le code ${d.code} au moment de payer`;
+  } catch (err) { promo = null; msg.className = 'promo-msg err'; msg.textContent = err.message; }
+  drawOffers();
+});
 async function loadOffers() {
   try {
     const r = await fetch(`${API}/api/offers`);
@@ -2438,7 +2885,7 @@ function drawOffers() {
     return `<article class="plan${k === 'pro' ? ' hot' : ''}">
       ${k === 'pro' ? '<span class="plan-badge">le plus choisi</span>' : ''}
       <h3>${esc(t.label)}</h3>
-      <p class="price">${price ? esc(price) : '<span class="muted">prix sur Discord</span>'}<small>${t.free ? 'pour tout compte' : esc(shop.durations.find((d) => d.key === shopDur)?.label || '')}</small></p>
+      <p class="price">${price && promo && !t.free && discounted(price, promo.pct) ? `<s>${esc(price)}</s> ${esc(discounted(price, promo.pct))}` : price ? esc(price) : '<span class="muted">prix sur Discord</span>'}<small>${t.free ? 'pour tout compte' : esc(shop.durations.find((d) => d.key === shopDur)?.label || '')}</small></p>
       <ul>${feats.map(([ok, f]) => `<li class="${ok ? 'ok' : 'no'}">${esc(f)}</li>`).join('')}</ul>
       ${t.free ? '<button type="button" class="btn wide" data-signup-plan>Créer un compte gratuit</button>' : `<a class="btn ${k === 'pro' ? 'primary' : ''} wide" ${shop.discord ? `href="${esc(shop.discord)}" target="_blank" rel="noopener"` : 'href="#tarifs"'}>Choisir ${esc(t.label)}</a>`}
     </article>`;

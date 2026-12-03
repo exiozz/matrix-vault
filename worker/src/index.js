@@ -1,10 +1,11 @@
 // AXHUB — Cloudflare Worker : API du site, comptes (pass achetés), relais du chat. Le bot Discord tourne à part (bot/).
 import {
   HttpError, chatKey, checkAdmin, checkFileKey, checkFileLink, checkRoom, completeFile, createFile, deleteFile, downloadFile,
-  cveLookup, fetchAsset, fetchPage, fileLink, httpInspect, getVault, listFiles, login, makeFileKey, makeRoom, openFileKeyInfo, refreshSession,
+  cveLookup, fetchAsset, fetchPage, fileLink, httpInspect, getVault, listFiles, login, makeFileKey, makeRoom, makeSession, openFileKeyInfo, refreshSession,
   updateFile, uploadPart, usedBy, whoIs,
 } from './core.js';
-import { DURATIONS, NOPASS, TIERS, accounts, tierOf } from './accounts.js';
+import { DURATIONS, TIERS, accounts, tierKey, tierOf } from './accounts.js';
+import { WATCH_KINDS, cleanTarget, runDueWatches, runWatch } from './watch.js';
 
 export { ChatRoom } from './chat.js';
 export { Accounts } from './accounts.js';
@@ -63,13 +64,94 @@ async function breaches(env, ctx) {
 
 /** Description du compte connecté (pour le site). */
 async function me(env, who) {
-  const base = { uid: who.uid, owner: who.owner, chatKey: await chatKey(env), account: who.account };
-  if (who.owner) return { ...base, tier: 'owner', label: 'Owner', expires: null, quota: null, used: null, osint: { limit: null, used: 0 }, tools: null };
-  const t = tierOf(who);
+  const acc = accounts(env);
+  const u = who.account ? await acc.getUser(who.account.id) : null;
+  const extra = u ? { settings: u.settings, referral: { id: u.id, ok: u.refsOk, bonus: u.bonus }, unread: (await acc.listEvents(u.id)).filter((e) => !e.seen).length } : {};
+  const base = { uid: who.uid, owner: who.owner, chatKey: await chatKey(env), account: who.account, ...extra };
+  if (who.owner) return { ...base, tier: 'owner', label: 'Owner', expires: null, quota: null, used: null, osint: { limit: null, used: 0 }, tools: null, watches: null };
+  const k = tierKey(who), t = TIERS[k];
+  const bonus = k !== (who.pass?.tier || 'basique');
   return {
-    ...base, tier: who.pass ? who.pass.tier : 'basique', label: t.label, expires: who.pass?.expires ?? null, nopass: !who.pass, quota: t.quota, used: await usedBy(env, who.ids),
-    osint: { limit: t.osint, used: await accounts(env).used(who.uid, 'osint') }, tools: t.tools,
+    ...base, tier: k, label: bonus ? `${t.label} (parrainage)` : t.label, expires: bonus ? who.bonus : who.pass?.expires ?? null, nopass: !who.pass && !bonus, quota: t.quota, used: await usedBy(env, who.ids),
+    osint: { limit: t.osint, used: await acc.used(who.uid, 'osint') }, tools: t.tools, watches: t.watches,
   };
+}
+
+/**
+ * Gestion : appelée par le bot (jeton admin) ou par le panneau owner du site (session owner).
+ * q = chemin après /api/admin (ou /api/owner).
+ */
+async function adminRoute(env, m, p, b, { bot = false } = {}) {
+  let r;
+  const acc = accounts(env);
+  const wrap = async (fn) => { try { return json(await fn()); } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, e.message); } };
+  if (m === 'GET' && p === '/offers') return json(await offers(env));
+  if (m === 'POST' && p === '/shop') return wrap(() => acc.setShop(b || {}));
+  if (m === 'POST' && p === '/passes') return wrap(() => acc.createPass(b || {}));
+  if (m === 'GET' && p === '/passes') return wrap(() => acc.listPasses());
+  if ((r = p.match(/^\/passes\/([0-9a-f]{8})$/))) {
+    if (m === 'GET') return wrap(async () => (await acc.getPass(r[1])) || Promise.reject(new HttpError(404, 'Pass introuvable')));
+    if (m === 'DELETE') return wrap(() => acc.deletePass(r[1]));
+    if (m === 'PATCH') return wrap(async () => (b?.duration ? acc.extendPass(r[1], b.duration) : b?.tier ? acc.setTier(r[1], b.tier) : Promise.reject(new HttpError(400, 'duration ou tier attendu'))));
+  }
+  // comptes (clé AXK-…) : le bot dit qui est owner (OWNER_IDS) et donne le pseudo Discord
+  const userInfo = async (u) => {
+    if (!u) return { user: null };
+    const who = { pass: u.pass?.active ? u.pass : null, bonus: u.bonus };
+    const t = u.owner ? null : tierOf(who);
+    return {
+      user: { id: u.id, name: u.name, owner: u.owner, created: u.created, refsOk: u.refsOk, bonus: u.bonus, a2f: u.settings.a2f }, pass: u.pass, tier: t, tierKey: u.owner ? 'owner' : tierKey(who),
+      used: await usedBy(env, u.owner ? ['owner', ...u.ids] : u.ids), osintUsed: await acc.used(u.owner ? 'owner' : u.id, 'osint'),
+    };
+  };
+  if (m === 'GET' && p === '/users') {
+    return wrap(async () => Promise.all((await acc.listUsers()).map(async (u) => ({ ...(await userInfo(u)).user, discord: !!u.discord, pass: u.pass, tierKey: (await userInfo(u)).tierKey }))));
+  }
+  if ((r = p.match(/^\/users\/(a[0-9a-f]{8})$/)) && m === 'DELETE') return wrap(() => acc.deleteUser(r[1]));
+  if (m === 'GET' && p === '/stats') {
+    return wrap(async () => {
+      const files = await listFiles(env, { uid: 'owner', owner: true });
+      return { ...(await acc.stats()), files: files.length, bytes: files.reduce((n, f) => n + (f.size || 0), 0), pub: files.filter((f) => f.pub).length };
+    });
+  }
+  // codes promo
+  if (m === 'GET' && p === '/promos') return wrap(() => acc.listPromos());
+  if (m === 'POST' && p === '/promos') return wrap(() => acc.createPromo(b || {}));
+  if ((r = p.match(/^\/promos\/([A-Za-z0-9_-]{3,24})$/)) && m === 'DELETE') return wrap(() => acc.deletePromo(r[1]));
+  if ((r = p.match(/^\/promos\/([A-Za-z0-9_-]{3,24})\/use$/)) && m === 'POST') return wrap(() => acc.usePromo(r[1]));
+  if (m === 'GET' && p === '/files') return json(await listFiles(env, { uid: 'owner', owner: true }));
+  if ((r = p.match(/^\/files\/(\d+)$/)) && m === 'DELETE') return json(await deleteFile(env, r[1], { uid: 'owner', owner: true }));
+  if (!bot) throw new HttpError(404, 'Route inconnue');
+
+  // ---------- réservé au bot ----------
+  if (m === 'POST' && p === '/users/link') return wrap(async () => userInfo(await acc.linkUser(b || {})));
+  if (m === 'POST' && p === '/users/sync') return wrap(async () => userInfo(await acc.syncUser(b || {})));
+  if (m === 'POST' && p === '/users/pass') return wrap(async () => userInfo(await acc.setUserPass(b || {})));
+  if (m === 'POST' && p === '/users/key') {
+    return wrap(async () => {
+      let res = await acc.rotateUserKey(b?.discord), created = false;
+      if (!res) { res = await acc.createUser({ discord: b?.discord, name: b?.name, owner: b?.owner }); created = true; }
+      else await acc.syncUser(b || {});
+      return { key: res.key, created, ...(await userInfo(await acc.getUser(res.user.id))) };
+    });
+  }
+  if (m === 'POST' && p === '/users/unlink') return wrap(() => acc.unlinkUser(b?.discord));
+  if (m === 'POST' && p === '/users/settings') return wrap(() => acc.setSettingsByDiscord(b?.discord, b?.patch || {}));
+  // MP à envoyer (le bot interroge toutes les quelques secondes) et réponse aux demandes A2F
+  if (m === 'GET' && p === '/events') return wrap(() => acc.pendingDms());
+  if (m === 'POST' && p === '/a2f') return wrap(() => acc.decideLogin(b?.id, b?.discord, !!b?.ok));
+  // anciens pass reliés directement à Discord
+  if (m === 'POST' && p === '/link') return wrap(async () => (await acc.linkDiscord(b?.key, b?.discord)) || Promise.reject(new HttpError(404, 'Pass invalide, expiré ou supprimé')));
+  if (m === 'POST' && p === '/unlink') return wrap(() => acc.unlinkDiscord(b?.discord));
+  if ((r = p.match(/^\/discord\/(\d+)$/)) && m === 'GET') {
+    return wrap(async () => {
+      const pass = await acc.byDiscord(r[1]);
+      if (!pass) return { pass: null };
+      const t = TIERS[pass.tier];
+      return { pass, tier: t, used: await usedBy(env, pass.id), osintUsed: await acc.used(pass.id, 'osint') };
+    });
+  }
+  throw new HttpError(404, 'Route admin inconnue');
 }
 
 async function route(request, env, ctx) {
@@ -85,14 +167,44 @@ async function route(request, env, ctx) {
       const wait = Math.ceil((st.since + FAIL_WINDOW - Date.now()) / 60000);
       throw new HttpError(429, `Trop d'essais ratés — réessaie dans ${wait} min`);
     }
-    const s = await login(env, (await body(request))?.password);
+    const lb = (await body(request)) || {};
+    const s = await login(env, lb.password);
     if (!s) {
       FAILS.set(ip, { since: st?.since ?? Date.now(), n: (st?.n ?? 0) + 1 });
       await new Promise((res) => setTimeout(res, 600));
       throw new HttpError(401, 'Clé de compte ou pass invalide (clé perdue ? /cle sur le bot)');
     }
     FAILS.delete(ip);
+    const uid = s.token.split('.')[2];
+    if (uid.length === 9) {
+      const acc = accounts(env), u = await acc.getUser(uid);
+      const info = `${String(lb.label || 'navigateur').slice(0, 80)}${request.cf?.country ? ` · ${request.cf.country}` : ''}`;
+      // A2F : la session n'est donnée qu'après le clic « c'est moi » dans les MP du bot
+      if (u?.settings.a2f && u.discord) return json({ pending: await acc.startLogin(uid, info), dev: lb.device || null });
+      await acc.seenDevice(uid, lb.device, info);
+    }
     return json(s);
+  }
+
+  // A2F : le site attend la réponse de l'utilisateur dans ses MP Discord
+  if (m === 'POST' && p === '/api/login/wait') {
+    const b = (await body(request)) || {};
+    const acc = accounts(env), l = await acc.getLogin(b.id);
+    if (!l) throw new HttpError(404, 'Demande inconnue');
+    if (l.status === 'ok') {
+      await acc.consumeLogin(l.id);
+      await acc.seenDevice(l.uid, b.device, l.info);
+      return json({ status: 'ok', session: await makeSession(env, l.uid) });
+    }
+    if (l.status === 'used') throw new HttpError(410, 'Demande déjà utilisée');
+    return json({ status: l.status });
+  }
+
+  // Code promo : réduction affichée dans les tarifs (l'owner la vérifie au paiement)
+  if (m === 'GET' && p === '/api/promo') {
+    const pr = await accounts(env).promoView(url.searchParams.get('code'));
+    if (!pr?.valid) throw new HttpError(404, 'Code promo invalide ou expiré');
+    return json({ code: pr.code, pct: pr.pct });
   }
 
   // Créer un compte : renvoie la clé une seule fois. 5 comptes par heure et par IP.
@@ -103,7 +215,7 @@ async function route(request, env, ctx) {
     const st = SIGNUPS.get(ip) || { since: now, n: 0 };
     if (st.n >= 5) throw new HttpError(429, 'Trop de comptes créés depuis cette connexion — réessaie dans une heure');
     SIGNUPS.set(ip, { since: st.since, n: st.n + 1 });
-    const { key, user } = await accounts(env).createUser();
+    const { key, user } = await accounts(env).createUser({ ref: (await body(request))?.ref || null });
     return json({ key, id: user.id });
   }
 
@@ -143,52 +255,7 @@ async function route(request, env, ctx) {
   // ---------- bot Discord (jeton admin signé avec SEED) ----------
   if (p.startsWith('/api/admin/')) {
     if (!(await checkAdmin(env, bearer(request)))) throw new HttpError(401, 'Jeton admin invalide');
-    const acc = accounts(env);
-    const b = m === 'GET' ? null : await body(request);
-    const wrap = async (fn) => { try { return json(await fn()); } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, e.message); } };
-    if (m === 'GET' && p === '/api/admin/offers') return json(await offers(env));
-    if (m === 'POST' && p === '/api/admin/shop') return wrap(() => acc.setShop(b || {}));
-    if (m === 'POST' && p === '/api/admin/passes') return wrap(() => acc.createPass(b || {}));
-    if (m === 'GET' && p === '/api/admin/passes') return wrap(() => acc.listPasses());
-    if ((r = p.match(/^\/api\/admin\/passes\/([0-9a-f]{8})$/))) {
-      if (m === 'GET') return wrap(async () => (await acc.getPass(r[1])) || Promise.reject(new HttpError(404, 'Pass introuvable')));
-      if (m === 'DELETE') return wrap(() => acc.deletePass(r[1]));
-      if (m === 'PATCH') return wrap(async () => (b?.duration ? acc.extendPass(r[1], b.duration) : b?.tier ? acc.setTier(r[1], b.tier) : Promise.reject(new HttpError(400, 'duration ou tier attendu'))));
-    }
-    if (m === 'POST' && p === '/api/admin/link') return wrap(async () => (await acc.linkDiscord(b?.key, b?.discord)) || Promise.reject(new HttpError(404, 'Pass invalide, expiré ou supprimé')));
-    if (m === 'POST' && p === '/api/admin/unlink') return wrap(() => acc.unlinkDiscord(b?.discord));
-    // comptes (clé AXK-…) : le bot dit qui est owner (OWNER_IDS) et donne le pseudo Discord
-    const userInfo = async (u) => {
-      if (!u) return { user: null };
-      const pass = u.pass?.active ? u.pass : null;
-      const t = u.owner ? null : pass ? TIERS[pass.tier] : NOPASS;
-      return { user: { id: u.id, name: u.name, owner: u.owner, created: u.created }, pass: u.pass, tier: t,
-        used: await usedBy(env, u.owner ? ['owner', ...u.ids] : u.ids), osintUsed: await acc.used(u.owner ? 'owner' : u.id, 'osint') };
-    };
-    if (m === 'POST' && p === '/api/admin/users/link') return wrap(async () => userInfo(await acc.linkUser(b || {})));
-    if (m === 'POST' && p === '/api/admin/users/sync') return wrap(async () => userInfo(await acc.syncUser(b || {})));
-    if (m === 'POST' && p === '/api/admin/users/pass') return wrap(async () => userInfo(await acc.setUserPass(b || {})));
-    if (m === 'POST' && p === '/api/admin/users/key') {
-      return wrap(async () => {
-        let res = await acc.rotateUserKey(b?.discord), created = false;
-        if (!res) { res = await acc.createUser({ discord: b?.discord, name: b?.name, owner: b?.owner }); created = true; }
-        else await acc.syncUser(b || {});
-        return { key: res.key, created, ...(await userInfo(await acc.getUser(res.user.id))) };
-      });
-    }
-    if (m === 'POST' && p === '/api/admin/users/unlink') return wrap(() => acc.unlinkUser(b?.discord));
-    if (m === 'GET' && p === '/api/admin/users') return wrap(() => acc.listUsers());
-    if ((r = p.match(/^\/api\/admin\/discord\/(\d+)$/)) && m === 'GET') {
-      return wrap(async () => {
-        const pass = await acc.byDiscord(r[1]);
-        if (!pass) return { pass: null };
-        const t = TIERS[pass.tier];
-        return { pass, tier: t, used: await usedBy(env, pass.id), osintUsed: await acc.used(pass.id, 'osint') };
-      });
-    }
-    if (m === 'GET' && p === '/api/admin/files') return json(await listFiles(env, { uid: 'owner', owner: true }));
-    if ((r = p.match(/^\/api\/admin\/files\/(\d+)$/)) && m === 'DELETE') return json(await deleteFile(env, r[1], { uid: 'owner', owner: true }));
-    throw new HttpError(404, 'Route admin inconnue');
+    return adminRoute(env, m, p.slice('/api/admin'.length), m === 'GET' ? null : await body(request), { bot: true });
   }
 
   // ---------- tout le reste exige une session ----------
@@ -196,6 +263,45 @@ async function route(request, env, ctx) {
   if (!who) throw new HttpError(401, 'Session expirée');
 
   if (m === 'GET' && p === '/api/me') return json(await me(env, who));
+  const acc = accounts(env);
+  const needAccount = () => { if (!who.account) throw new HttpError(403, 'Réservé aux comptes (clé AXK-…) : crée un compte et attache ton pass avec /forfait'); return who.account.id; };
+  // panneau owner du site : mêmes actions que le bot
+  if (p.startsWith('/api/owner/')) {
+    if (!who.owner) throw new HttpError(403, 'Réservé aux owners');
+    return adminRoute(env, m, p.slice('/api/owner'.length), m === 'GET' ? null : await body(request));
+  }
+  // cloche : événements du compte
+  if (m === 'GET' && p === '/api/events') return json(await acc.listEvents(needAccount()));
+  if (m === 'POST' && p === '/api/events/seen') return json(await acc.seenEvents(needAccount()));
+  // réglages (A2F, notifications)
+  if (m === 'POST' && p === '/api/settings') {
+    const id = needAccount();
+    try { return json(await acc.setSettings(id, (await body(request)) || {})); } catch (e) { throw new HttpError(400, e.message); }
+  }
+  // fiches partagées : retrouver un membre par son pseudo, et les pseudos d'une équipe
+  if (m === 'GET' && p === '/api/users/find') {
+    const u = await acc.findUserByName(url.searchParams.get('name'));
+    if (!u) throw new HttpError(404, 'Aucun membre relié au bot avec ce pseudo exact');
+    return json(u);
+  }
+  if (m === 'POST' && p === '/api/users/names') return json(await acc.names((await body(request))?.ids));
+  // surveillance
+  if (m === 'GET' && p === '/api/watches') return json({ kinds: WATCH_KINDS, list: await acc.listWatches(needAccount()) });
+  if (m === 'POST' && p === '/api/watches') {
+    const id = needAccount(), wb = (await body(request)) || {};
+    const target = cleanTarget(wb.kind, wb.target, env);
+    let w;
+    try { w = await acc.addWatch(id, { kind: wb.kind, target, label: wb.label }, who.owner ? null : tierOf(who).watches); } catch (e) { throw new HttpError(403, e.message); }
+    await runWatch(env, w); // première vérification = état de référence
+    return json(await acc.getWatch(id, w.id));
+  }
+  if ((r = p.match(/^\/api\/watches\/([0-9a-f]{12})$/)) && m === 'DELETE') return json(await acc.deleteWatch(needAccount(), r[1]));
+  if ((r = p.match(/^\/api\/watches\/([0-9a-f]{12})\/check$/)) && m === 'POST') {
+    const id = needAccount(), w = await acc.getWatch(id, r[1]);
+    if (!w) throw new HttpError(404, 'Surveillance introuvable');
+    const res = await runWatch(env, w);
+    return json({ ...(await acc.getWatch(id, w.id)), change: res.change || null });
+  }
   // Une recherche OSINT : comptée, refusée au-delà de la limite du niveau.
   if (m === 'POST' && p === '/api/usage/osint') {
     if (who.owner) return json({ ok: true, used: 0, limit: null });
@@ -235,13 +341,21 @@ async function route(request, env, ctx) {
     if (!who.owner) throw new HttpError(403, 'Réservé aux owners');
     return json(await fileLink(env, url.origin, r[1]));
   }
-  if ((r = p.match(/^\/api\/files\/(\d+)$/)) && m === 'PATCH') return json(await updateFile(env, r[1], await body(request), who));
+  if ((r = p.match(/^\/api\/files\/(\d+)$/)) && m === 'PATCH') {
+    const fb = await body(request);
+    const res = await updateFile(env, r[1], fb, who);
+    // fiche publiée : prévenir les membres qui l'ont demandé (sans rien dire de son contenu, il est chiffré)
+    if (res.published && fb?.kind === 'fiche') await acc.broadcast('pub', `📄 ${who.account?.name || 'Un membre'} a publié une nouvelle fiche sur AXHUB.`, who.account?.id);
+    return json(res);
+  }
   if ((r = p.match(/^\/api\/files\/(\d+)$/)) && m === 'DELETE') return json(await deleteFile(env, r[1], who));
 
   throw new HttpError(404, 'Route inconnue');
 }
 
 export default {
+  // tâche planifiée (wrangler.toml, [triggers]) : surveillances
+  async scheduled(event, env, ctx) { ctx.waitUntil(runDueWatches(env)); },
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
     let res;

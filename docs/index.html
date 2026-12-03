@@ -192,7 +192,14 @@
       <p class="kicker">Tarifs</p>
       <h2>Un pass, trois niveaux.</h2>
       <p id="shop-intro" class="section-lead"></p>
-      <div class="durations" role="tablist" aria-label="Durée du pass"></div>
+      <div class="shop-bar">
+        <div class="durations" role="tablist" aria-label="Durée du pass"></div>
+        <form id="promo-form" class="promo-form" autocomplete="off">
+          <input id="promo-in" placeholder="code promo" aria-label="Code promo" spellcheck="false" maxlength="24">
+          <button class="btn small">Appliquer</button>
+          <span id="promo-msg" class="promo-msg" role="status"></span>
+        </form>
+      </div>
       <div class="plans" id="plans"></div>
       <div class="pay">
         <div><h3>Comment payer</h3><p id="shop-payment">Chargement…</p></div>
@@ -231,6 +238,7 @@
         <button role="tab" id="tab-btn-data" aria-controls="tab-data" aria-selected="false" data-tab="data"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Data</span></button>
         <button role="tab" id="tab-btn-apps" aria-controls="tab-apps" aria-selected="false" data-tab="apps"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/></svg><span>Applications</span></button>
         <button role="tab" id="tab-btn-account" aria-controls="tab-account" aria-selected="false" data-tab="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg><span>Mon compte</span></button>
+        <button role="tab" id="tab-btn-admin" aria-controls="tab-admin" aria-selected="false" data-tab="admin" hidden><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Admin</span></button>
       </nav>
       <div class="side-foot">
         <div class="side-acct"><span id="acct" class="acct"></span>
@@ -246,7 +254,16 @@
           <p class="hello" id="hello">Bienvenue</p>
           <h1 class="page-title" id="page-title">Fichiers</h1>
         </div>
-        <div class="stats"><span id="live" class="live" title="La liste se met à jour toute seule">en direct</span></div>
+        <div class="stats">
+          <span id="live" class="live" title="La liste se met à jour toute seule">en direct</span>
+          <div class="bell-wrap">
+            <button id="bell" class="bell" aria-label="Notifications" aria-expanded="false" aria-controls="bell-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><b id="bell-n" hidden>0</b></button>
+            <div id="bell-panel" class="bell-panel" hidden>
+              <div class="bell-head"><b>Notifications</b><button class="link" data-goto-tab="account" id="bell-settings">réglages</button></div>
+              <ul id="bell-list"></ul>
+            </div>
+          </div>
+        </div>
       </header>
 
       <section class="kpis" aria-label="Résumé">
@@ -269,6 +286,8 @@
     <div data-onglet="onglets/applications.html"></div>
 
     <div data-onglet="onglets/compte.html"></div>
+
+    <div data-onglet="onglets/admin.html"></div>
     </div>
   </div>
 

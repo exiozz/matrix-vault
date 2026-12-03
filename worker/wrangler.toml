@@ -20,9 +20,9 @@ new_sqlite_classes = ["ChatRoom"]
 tag = "v2"
 new_sqlite_classes = ["Accounts"]
 
-# Plus de tâche planifiée (le bot tourne chez l'hébergeur) : liste vide = supprime l'ancienne
+# Tâche planifiée : surveillances (pages, DNS, certificats, CVE), 8 par passage toutes les 15 min, chacune revue au plus une fois par heure
 [triggers]
-crons = []
+crons = ["*/15 * * * *"]
 
 [vars]
 GH_REPO = "ontopuhq/vault-data"

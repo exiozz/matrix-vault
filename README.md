@@ -14,6 +14,14 @@ Une fois connecté :
 
 - **Compte** : créé sur le site en un clic, il donne une **clé** `AXK-` + 28 lettres/chiffres (seule son empreinte est stockée). `/lier` sur le bot relie la clé à ton Discord : ton pseudo Discord s'affiche sur le site. `/cle` en donne une nouvelle (l'ancienne est coupée ; fichiers et forfait restent) et crée le compte si tu n'en as pas.
 - **Pass** (forfait) : 30 symboles, créé par un owner après paiement. `/forfait` l'attache au compte ; changer de forfait = attacher le nouveau. Un pass ne sert qu'à un compte ; les fichiers envoyés avec un ancien pass suivent le compte. **Basique est gratuit** : tout compte sans pass actif a les limites Basique.
+- **Tes données suivent ton compte** : fichiers, fiches, archives et surveillances sont stockés (chiffrés) avec ton compte, pas dans le navigateur. Ta clé suffit sur n'importe quel appareil ; compte relié à Discord = clé récupérable avec `/cle`. Le .zip et la clé d'export ne sont que des sauvegardes facultatives.
+- **Notifications** (cloche 🔔 du site + MP du bot, réglables dans Mon compte) : fin de pass dans 3 jours, connexion depuis un appareil inconnu, surveillance qui change, fiche publiée, parrainage.
+- **A2F** (Mon compte → Paramètres, ou `/a2f`) : chaque connexion avec la clé doit être confirmée par le bouton « C'est moi » envoyé en MP par le bot (3 min).
+- **Parrainage** : lien `?ref=<id du compte>` ; 3 filleuls qui attachent un pass = 7 jours de Pro (cumulables).
+- **Codes promo** : créés par un owner (`/promo` ou panneau Admin), tapés par l'acheteur dans les tarifs (prix réduits affichés), comptés par l'owner au paiement.
+- **Fiches en équipe** : ajoute un membre par son pseudo Discord ; l'équipe lit et modifie la fiche même privée. Chaque enregistrement est noté dans l'historique (qui, quand, quoi). **Frise** automatique (chronologie + champs datés) et **rapport PDF** (bouton PDF → « Enregistrer en PDF »).
+- **Surveillance** (onglet Outils) : page web, DNS, certificats TLS d'un domaine, nouvelles CVE par mot-clé. Vérifiée par la tâche planifiée du Worker (toutes les 15 min, chaque surveillance au plus une fois par heure). Limites : Basique 3, Pro 20, Ultime 100.
+- **Panneau Admin** (owners, sur le site) : chiffres, pass (créer, prolonger, changer de niveau, supprimer), comptes, codes promo, boutique et prix.
 - **Niveaux** : Basique, Pro, Ultime. Durées : 1 jour, 1 semaine, 1 mois, à vie.
 - **Fichiers** : chacun a son espace privé et peut **publier** un fichier (🌐) pour le rendre visible par tous les connectés.
 - **Owners** (`OWNER_IDS`) : leur compte relié devient owner (rôle remis à jour à chaque `/lier`, `/compte`, `/cle`). `/cle` leur donne directement une clé owner. Ils voient tout, créent, prolongent et suppriment les pass. Il n'y a plus de code tournant.
@@ -67,6 +75,9 @@ Les anciens fichiers (en clair, ou chiffrés avec l'ancienne phrase secrète) ap
 | `/cle` | tous | nouvelle clé de compte (perdue, volée) ; crée le compte s'il n'existe pas ; clé owner pour les owners |
 | `/compte` | tous | forfait, fin, espace, recherches du jour |
 | `/delier` | tous | délie ton compte de ce Discord |
+| `/a2f activer\|désactiver` | tous | double sécurité : connexion confirmée par bouton en MP |
+| `/parrainage` | tous | ton lien et tes filleuls |
+| `/promo creer\|liste\|utiliser\|supprimer` | owners | codes promo |
 | `/pass creer niveau duree [note]` | owners | crée un pass après paiement, et te donne le message à envoyer à l'acheteur |
 | `/pass liste` · `info` · `supprimer` · `prolonger` · `niveau` | owners | gestion des pass |
 | `/boutique voir` · `prix niveau duree montant` · `paiement texte` · `lien url` · `intro texte` | owners | ce que voient les acheteurs, sur le site (Tarifs) **et** dans `/acheter` |

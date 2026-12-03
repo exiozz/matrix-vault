@@ -21,6 +21,22 @@
       <p id="arch-open-msg" class="msg" role="status"></p>
     </div>
   </section>
+  <section class="watch" aria-labelledby="watch-title">
+    <div class="tb-head">
+      <div>
+        <h2 class="sec" id="watch-title">Surveillance <span id="watch-count" class="muted"></span></h2>
+        <p class="muted tb-sub">Vérifié automatiquement toutes les heures. Un changement arrive dans la cloche 🔔 et en MP sur Discord.</p>
+      </div>
+    </div>
+    <form id="watch-form" class="watch-form" autocomplete="off">
+      <select name="kind" aria-label="Type"></select>
+      <input name="target" placeholder="https://exemple.com/page" aria-label="Cible" spellcheck="false" required>
+      <input name="label" placeholder="nom (facultatif)" aria-label="Nom" maxlength="80">
+      <button class="btn primary">Surveiller</button>
+    </form>
+    <p id="watch-msg" class="msg" role="status"></p>
+    <div id="watch-list" class="watch-list"></div>
+  </section>
   <p class="osint-note">Sources publiques uniquement. Respecte la vie privée des gens et le RGPD : pas de harcèlement, pas de doxxing.</p>
   <div class="tb-head">
     <div>

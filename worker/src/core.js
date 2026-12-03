@@ -75,7 +75,7 @@ export async function whoIs(env, token) {
     if (!u) return null;
     const account = { id: u.id, name: u.name, discord: !!u.discord };
     if (u.owner) return { uid: 'owner', ids: ['owner', ...u.ids], owner: true, born: s.born, pass: null, account, until: null, sid: u.id };
-    return { uid: u.id, ids: u.ids, owner: false, born: s.born, pass: u.pass?.active ? u.pass : null, account, until: null, sid: u.id };
+    return { uid: u.id, ids: u.ids, owner: false, born: s.born, pass: u.pass?.active ? u.pass : null, bonus: u.bonus, account, until: null, sid: u.id };
   }
   const pass = await acc.getPass(s.uid);
   if (!pass?.active) return null;
@@ -141,7 +141,7 @@ export async function openFileKeyInfo(env, key) {
 
 // ---------- récupération de pages web (archives) ----------
 const PAGE_MAX = 6 * 1024 * 1024, ASSET_MAX = 3 * 1024 * 1024;
-function publicUrl(u, env = {}) {
+export function publicUrl(u, env = {}) {
   let url;
   try { url = new URL(String(u || '').trim()); } catch { throw new HttpError(400, 'Adresse invalide'); }
   if (!/^https?:$/.test(url.protocol)) throw new HttpError(400, 'Seules les adresses http(s) sont acceptées');
@@ -298,8 +298,10 @@ export const fileKey = async (env, n) => b64url(await hmac(await vaultKey(env), 
 export const chatKey = async (env) => b64url(await hmac(await vaultKey(env), 'chat'));
 
 const mineOf = (who, m) => m.o === who.uid || (who.ids || []).includes(m.o);
-const canRead = (who, m) => who.owner || (m.v === 3 && (mineOf(who, m) || m.pub));
-const canWrite = (who, m) => who.owner || (m.v === 3 && mineOf(who, m));
+// sh = membres d'équipe (ids de compte) : ils lisent et modifient le fichier (fiches partagées)
+const sharedWith = (who, m) => Array.isArray(m.sh) && (who.ids || [who.uid]).some((id) => m.sh.includes(id));
+const canRead = (who, m) => who.owner || (m.v === 3 && (mineOf(who, m) || m.pub || sharedWith(who, m)));
+const canWrite = (who, m) => who.owner || (m.v === 3 && (mineOf(who, m) || sharedWith(who, m)));
 
 async function allReleases(env) {
   const out = [];
@@ -320,7 +322,7 @@ export async function listFiles(env, who) {
   for (const [r, m] of await allReleases(env)) {
     if (!canRead(who, m)) continue;
     const base = { id: r.id, size: m.size, created: created(r) };
-    if (m.v === 3) out.push({ ...base, enc: 3, name: `chiffré-${r.id}.bin`, tags: [], n: m.n, m: m.m, fk: await fileKey(env, m.n), pub: !!m.pub, mine: mineOf(who, m), ...(who.owner ? { o: m.o } : {}) });
+    if (m.v === 3) out.push({ ...base, enc: 3, name: `chiffré-${r.id}.bin`, tags: [], n: m.n, m: m.m, fk: await fileKey(env, m.n), pub: !!m.pub, mine: mineOf(who, m), shared: sharedWith(who, m), ...(who.owner || mineOf(who, m) || sharedWith(who, m) ? { o: m.o, sh: m.sh || [] } : {}) });
     else if (m.v === 2) out.push({ ...base, enc: 2, name: `chiffré-${r.id}.bin`, tags: [], k: m.k, n: m.n, m: m.m, mine: true });
     else out.push({ ...base, name: m.name, type: m.type, tags: m.tags, legacy: true, mine: true });
   }
@@ -420,9 +422,15 @@ export async function updateFile(env, id, body, who) {
   const [rel, meta] = await ownRelease(env, id, who);
   if (meta.v === 3) {
     if (body?.m !== undefined) { if (!M_RE.test(body.m)) throw new HttpError(400, 'Métadonnées invalides'); meta.m = body.m; }
+    const wasPub = !!meta.pub;
     if (body?.pub !== undefined) meta.pub = !!body.pub;
+    if (body?.sh !== undefined) {
+      if (!Array.isArray(body.sh) || body.sh.length > 20 || !body.sh.every((x) => /^a[0-9a-f]{8}$/.test(x))) throw new HttpError(400, 'Équipe invalide');
+      meta.sh = [...new Set(body.sh)].filter((x) => x !== meta.o);
+      if (!meta.sh.length) delete meta.sh;
+    }
     await gh(env, `/releases/${id}`, { method: 'PATCH', body: JSON.stringify({ body: JSON.stringify(meta) }) });
-    return { ok: true, pub: meta.pub };
+    return { ok: true, pub: meta.pub, sh: meta.sh || [], published: meta.pub && !wasPub };
   }
   if (meta.v === 2) throw new HttpError(409, 'Ancien fichier chiffré : convertis-le depuis le site');
   if (body?.name !== undefined) {

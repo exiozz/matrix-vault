@@ -1,0 +1,48 @@
+<!-- Onglet « admin » (owners seulement) : chargé par boot.js dans index.html. Garder les id (utilisés par app.js). -->
+<main id="tab-admin" role="tabpanel" aria-labelledby="tab-btn-admin" hidden>
+  <section class="adm-kpis" id="adm-kpis" aria-label="Chiffres"></section>
+
+  <section class="adm-card">
+    <div class="adm-head"><h3>Pass</h3>
+      <form id="adm-pass-form" class="adm-inline">
+        <select name="tier" aria-label="Niveau"><option value="basique">Basique</option><option value="pro" selected>Pro</option><option value="ultime">Ultime</option></select>
+        <select name="duration" aria-label="Durée"><option value="1j">1 jour</option><option value="7j">1 semaine</option><option value="30j" selected>1 mois</option><option value="vie">à vie</option></select>
+        <input name="note" placeholder="note (pseudo de l'acheteur…)" maxlength="100" aria-label="Note">
+        <button class="btn small primary">Créer un pass</button>
+      </form>
+    </div>
+    <div id="adm-newpass" class="key-out" hidden></div>
+    <div class="adm-filter"><input id="adm-pass-q" type="search" placeholder="filtrer (id, note, niveau, statut)" aria-label="Filtrer les pass"></div>
+    <div class="adm-table" id="adm-passes"></div>
+  </section>
+
+  <section class="adm-card">
+    <div class="adm-head"><h3>Comptes</h3><input id="adm-user-q" type="search" placeholder="filtrer (pseudo, id)" aria-label="Filtrer les comptes"></div>
+    <div class="adm-table" id="adm-users"></div>
+  </section>
+
+  <div class="adm-grid">
+    <section class="adm-card">
+      <div class="adm-head"><h3>Codes promo</h3></div>
+      <form id="adm-promo-form" class="adm-inline">
+        <input name="code" placeholder="CODE" maxlength="24" required aria-label="Code">
+        <input name="pct" type="number" min="1" max="100" placeholder="%" required aria-label="Réduction en %">
+        <input name="max" type="number" min="1" placeholder="utilisations" aria-label="Utilisations max">
+        <input name="days" type="number" min="1" placeholder="jours" aria-label="Validité en jours">
+        <button class="btn small primary">Créer</button>
+      </form>
+      <div class="adm-table" id="adm-promos"></div>
+    </section>
+    <section class="adm-card">
+      <div class="adm-head"><h3>Boutique</h3></div>
+      <form id="adm-shop-form" class="adm-form">
+        <label>Accroche<input name="intro" maxlength="300"></label>
+        <label>Comment payer<textarea name="payment" rows="3" maxlength="1000"></textarea></label>
+        <label>Lien Discord<input name="discord" placeholder="https://discord.gg/…"></label>
+        <div class="adm-prices" id="adm-prices"></div>
+        <button class="btn small primary">Enregistrer la boutique</button>
+        <p id="adm-shop-msg" class="msg" role="status"></p>
+      </form>
+    </section>
+  </div>
+</main>
