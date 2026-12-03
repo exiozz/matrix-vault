@@ -295,7 +295,7 @@ export class Accounts extends DurableObject {
     const id = randHex(12);
     this.sql.exec('DELETE FROM logins WHERE created < ?', now() - 600);
     this.sql.exec('INSERT INTO logins (id, uid, info, created, status) VALUES (?, ?, ?, ?, ?)', id, uid, String(info || '').slice(0, 160), now(), 'wait');
-    this.addEvent(uid, 'a2f', `🛡 Quelqu'un essaie de se connecter à ton compte AXHUB (${String(info || 'appareil inconnu').slice(0, 120)}). C'est toi ?`, { id });
+    this.addEvent(uid, 'a2f', `🛡 Quelqu'un essaie de se connecter à ton compte World Intelligence (${String(info || 'appareil inconnu').slice(0, 120)}). C'est toi ?`, { id });
     return id;
   }
   getLogin(id) {

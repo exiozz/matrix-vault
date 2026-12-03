@@ -1798,7 +1798,7 @@ function reportFiche() {
   const sec = (t, inner) => (inner ? `<section><h2>${t}</h2>${inner}</section>` : '');
   const rows = (list) => (list.length ? `<table>${list.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>` : '');
   const links = f.links.map((l) => [l.rel || 'lié à', fiches.find((x) => x.uid === l.to)?.data.title || 'fiche']);
-  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${esc(f.title)} · rapport AXHUB</title>
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${esc(f.title)} · rapport World Intelligence</title>
     <style>
       *{box-sizing:border-box} body{font:12pt/1.45 -apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:0;padding:28px 34px}
       header{display:flex;gap:18px;align-items:center;border-bottom:2px solid #111;padding-bottom:14px;margin-bottom:10px}
@@ -1820,7 +1820,7 @@ function reportFiche() {
     ${sec('Sources &amp; archives', rows(f.sources.map((u, i) => [`#${i + 1}`, u])))}
     ${img ? sec('Carte (cerveau)', `<img class="brain" src="${img}" alt="">`) : ''}
     ${sec('Historique', rows((f.history || []).slice(0, 20).map((h) => [`${new Date(h.at).toLocaleString('fr-FR')} · ${h.by}`, h.what])))}
-    <footer>Rapport généré le ${new Date().toLocaleString('fr-FR')} · AXHUB · document confidentiel</footer>
+    <footer>Rapport généré le ${new Date().toLocaleString('fr-FR')} · World Intelligence · document confidentiel</footer>
     <script>onload=()=>setTimeout(()=>print(),300)<\/script></body></html>`;
   const w = window.open('', '_blank');
   if (!w) return toast('Autorise les fenêtres pop-up pour générer le rapport');
@@ -1838,7 +1838,7 @@ function exportFiche() {
     d.notes ? `## Notes\n\n${d.notes}\n` : '', d.tags?.length ? `Tags : ${d.tags.map((t) => `#${t}`).join(' ')}\n` : '',
     d.sources?.length ? `## Sources\n${d.sources.map((s) => `- ${s}`).join('\n')}\n` : '',
     d.links?.length ? `## Liens\n${d.links.map((l) => `- ${l.rel || 'lié à'} : ${fiches.find((x) => x.uid === l.to)?.data.title || l.to}`).join('\n')}\n` : '',
-    `\n_Exporté d'AXHUB le ${new Date().toLocaleString('fr-FR')}_`].filter((x) => x !== '').join('\n');
+    `\n_Exporté de World Intelligence le ${new Date().toLocaleString('fr-FR')}_`].filter((x) => x !== '').join('\n');
   saveBlob(new Blob([md], { type: 'text/markdown' }), `${(d.title || 'fiche').replace(/[\\/:*?"<>|]/g, '_')}.md`);
 }
 
@@ -1874,7 +1874,7 @@ async function makeExportKey() {
 }
 async function readExportKey(text) {
   const m = /AXH1\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]+)/.exec(String(text).replace(/\s+/g, ''));
-  if (!m) throw new Error('Ce n\'est pas une clé d\'export AXHUB complète.');
+  if (!m) throw new Error('Ce n\'est pas une clé d\'export World Intelligence complète.');
   try {
     const key = await crypto.subtle.importKey('raw', unb64url(m[1]), 'AES-GCM', false, ['decrypt']);
     const zip = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64url(m[2]) }, key, unb64url(m[3])));
@@ -1901,7 +1901,7 @@ $('#tr-make').addEventListener('click', async () => {
   } catch (err) { toast(err.message); } finally { b.disabled = false; }
 });
 $('#tr-copy').addEventListener('click', () => navigator.clipboard.writeText($('#tr-key').value).then(() => toast('Clé copiée'), () => { $('#tr-key').select(); toast('Copie impossible : sélectionne et copie à la main'); }));
-$('#tr-save').addEventListener('click', () => saveBlob(new Blob([$('#tr-key').value], { type: 'text/plain' }), `axhub-fiches-${new Date().toISOString().slice(0, 10)}.txt`));
+$('#tr-save').addEventListener('click', () => saveBlob(new Blob([$('#tr-key').value], { type: 'text/plain' }), `worldintel-fiches-${new Date().toISOString().slice(0, 10)}.txt`));
 $('#tr-import').addEventListener('click', async () => {
   const out = $('#tr-out'), b = $('#tr-import');
   out.className = 'msg'; b.disabled = true;
@@ -1954,7 +1954,7 @@ $('#zip-make').addEventListener('click', async () => {
     }
     await zip.add('axhub.json', new TextEncoder().encode(JSON.stringify(manifest, null, 2)));
     zipProgress('archive prête', 1, 1);
-    saveBlob(zip.blob(), `axhub-sauvegarde-${new Date().toISOString().slice(0, 10)}.zip`);
+    saveBlob(zip.blob(), `worldintel-sauvegarde-${new Date().toISOString().slice(0, 10)}.zip`);
     out.textContent = `> ${mineFiles.length} fichier${mineFiles.length > 1 ? 's' : ''} et ${mineFiches.length} fiche${mineFiches.length > 1 ? 's' : ''} exportés.`;
   } catch (err) { $('#zip-prog').hidden = true; out.className = 'msg err'; out.textContent = `> ${err.message}`; }
   finally { b.disabled = false; }
@@ -1980,7 +1980,7 @@ $('#zip-import').addEventListener('click', async () => {
       zipProgress(e.name, i, work.length);
       try {
         const blob = await e.read();
-        // fiche AXHUB ?
+        // fiche World Intelligence ?
         if (smeta.has(e.name) || (/^fiches\/.+\.json$/i.test(e.name) && !fmeta.has(e.name))) {
           let data = null;
           try { data = JSON.parse(await blob.text()); } catch {}
@@ -2066,7 +2066,7 @@ async function snapshotPage(url, onStep = () => {}) {
   const meta = doc.createElement('meta'); meta.setAttribute('charset', 'utf-8'); head.prepend(meta);
   const bar = doc.createElement('div');
   bar.setAttribute('style', 'all:initial;display:block;position:sticky;top:0;z-index:2147483647;padding:8px 14px;background:#0b0b0d;color:#ededf0;font:13px/1.4 system-ui,sans-serif;border-bottom:1px solid #333');
-  bar.textContent = `Archive AXHUB · ${base} · enregistrée le ${new Date(page.at).toLocaleString('fr-FR')}`;
+  bar.textContent = `Archive World Intelligence · ${base} · enregistrée le ${new Date(page.at).toLocaleString('fr-FR')}`;
   doc.body?.prepend(bar);
   const title = (doc.querySelector('title')?.textContent || new URL(base).hostname).trim().replace(/\s+/g, ' ').slice(0, 120);
   return { html: `<!doctype html>\n${doc.documentElement.outerHTML}`, url: base, at: page.at, title };
@@ -2713,7 +2713,7 @@ $('#adm-pass-form').addEventListener('submit', async (e) => {
   try {
     const p = await api('/api/owner/passes', { method: 'POST', body: JSON.stringify({ tier: f.tier.value, duration: f.duration.value, note: f.note.value }) });
     const box = $('#adm-newpass');
-    const msg = `Ton pass AXHUB (${tierName(p.tier)}) :\n${p.key}\nSite : ${location.origin}${location.pathname}\nSur le bot : /lier puis colle ce pass (ça crée ton compte s'il n'existe pas).`;
+    const msg = `Ton pass World Intelligence (${tierName(p.tier)}) :\n${p.key}\nSite : ${location.origin}${location.pathname}\nSur le bot : /lier puis colle ce pass (ça crée ton compte s'il n'existe pas).`;
     box.hidden = false;
     box.innerHTML = `<code>${esc(p.key)}</code><button class="btn small" data-copymsg>copier le message pour l'acheteur</button>`;
     box.querySelector('[data-copymsg]').onclick = () => navigator.clipboard.writeText(msg).then(() => toast('Message copié'), () => toast(p.key));

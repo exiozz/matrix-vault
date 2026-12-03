@@ -1,4 +1,4 @@
-﻿﻿# Installation d'AXHUB : Worker Cloudflare + variables du bot (bot/.env) pour ton hébergeur.
+﻿﻿# Installation de World Intelligence : Worker Cloudflare + variables du bot (bot/.env) pour ton hébergeur.
 # Lancer depuis le dossier worker :  powershell -ExecutionPolicy Bypass -File .\setup.ps1
 # Les tokens sont saisis masqués ; seuls Cloudflare et bot/.env (ignoré par git) les reçoivent.
 

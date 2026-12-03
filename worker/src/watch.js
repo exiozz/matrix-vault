@@ -10,7 +10,7 @@ export const WATCH_KINDS = {
   cve: 'Nouvelles CVE (mot-clé)',
 };
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
-const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; AXHUB-veille/1.0)' };
+const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; WorldIntel-veille/1.0)' };
 
 async function sha(text) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));

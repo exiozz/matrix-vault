@@ -1,4 +1,4 @@
-"""Bot Discord d'AXHUB.
+"""Bot Discord de World Intelligence.
 
 Comptes : on crée son compte sur le site (clé AXK-…), puis le bot le synchronise avec Discord.
 Tout le monde :
@@ -188,7 +188,7 @@ async def on_error(it: discord.Interaction, err: app_commands.AppCommandError):
 
 def shop_embed(o: dict) -> discord.Embed:
     prix = o.get("prices", {})
-    e = discord.Embed(title="🔑 Pass AXHUB", description=o.get("intro") or "", color=0xFF3048)
+    e = discord.Embed(title="🔑 Pass World Intelligence", description=o.get("intro") or "", color=0xFF3048)
     for key, t in TIERS.items():
         p = prix.get(key, {})
         tarifs = "**Gratuit** pour tout compte (crée-le sur le site, ou /cle)" if t.get("free") or o.get("tiers", {}).get(key, {}).get("free") else " · ".join(f"{DURATIONS[d]['label']} : **{p[d]}**" for d in DURATIONS if p.get(d)) or "_prix à venir_"
@@ -270,7 +270,7 @@ async def link_or_pass(it: discord.Interaction, raw: str):
     await it.followup.send(head, embed=account_embed(d), ephemeral=True)
 
 
-class LinkModal(discord.ui.Modal, title="Relier ton compte AXHUB"):
+class LinkModal(discord.ui.Modal, title="Relier ton compte World Intelligence"):
     key = discord.ui.TextInput(label="Clé de compte (AXK-…) ou pass", min_length=28, max_length=80, placeholder="colle ta clé AXK-… (créée sur le site) ou ton pass")
 
     async def on_submit(self, it: discord.Interaction):
@@ -352,7 +352,7 @@ async def cmd_parrainage(it: discord.Interaction):
 @bot.tree.command(name="aide", description="Les commandes du bot")
 async def cmd_aide(it: discord.Interaction):
     lines = [
-        "**AXHUB** : espace de fichiers chiffrés, outils OSINT et chat, accessible avec un pass.",
+        "**World Intelligence** : espace de fichiers chiffrés, outils OSINT et chat, accessible avec un pass.",
         "`/lier` : relier ton compte (clé AXK-… créée sur le site) · `/forfait` : attacher un pass · `/cle` : nouvelle clé (ou créer ton compte)",
         "`/compte` : ton abonnement · `/acheter` : offres et prix · `/delier`",
         "`/a2f` : double sécurité par MP · `/parrainage` : ton lien (3 filleuls = 7 jours de Pro)",
@@ -394,7 +394,7 @@ class PassGroup(app_commands.Group):
         msg = (
             f"✅ Pass `{p['id']}` créé : **{niveau.name}**, {duree.name}, fin {when(p.get('expires'))}.\n"
             "À envoyer à l'acheteur (il ne sera plus jamais affiché) :\n"
-            f"```\nTon pass AXHUB ({niveau.name}, {duree.name}) :\n{p['key']}\nSite : {SITE or '(lien du site)'}\nSur le bot : /lier puis colle ce pass (ça crée ton compte s'il n'existe pas).\n```"
+            f"```\nTon pass World Intelligence ({niveau.name}, {duree.name}) :\n{p['key']}\nSite : {SITE or '(lien du site)'}\nSur le bot : /lier puis colle ce pass (ça crée ton compte s'il n'existe pas).\n```"
         )
         await it.followup.send(msg, ephemeral=True)
 

@@ -1,4 +1,4 @@
-// AXHUB — Cloudflare Worker : API du site, comptes (pass achetés), relais du chat. Le bot Discord tourne à part (bot/).
+// World Intelligence — Cloudflare Worker : API du site, comptes (pass achetés), relais du chat. Le bot Discord tourne à part (bot/).
 import {
   HttpError, chatKey, checkAdmin, checkFileKey, checkFileLink, checkRoom, completeFile, createFile, deleteFile, downloadFile,
   cveLookup, fetchAsset, fetchPage, fileLink, httpInspect, getVault, listFiles, login, makeFileKey, makeRoom, makeSession, openFileKeyInfo, refreshSession,
@@ -53,7 +53,7 @@ async function breaches(env, ctx) {
   const cache = caches.default, key = new Request('https://axhub.cache/breaches-v1');
   const hit = await cache.match(key);
   if (hit) return new Response(hit.body, hit);
-  const r = await fetch(`${src}/breaches`, { headers: { 'User-Agent': 'AXHUB-breach-catalogue', Accept: 'application/json' } });
+  const r = await fetch(`${src}/breaches`, { headers: { 'User-Agent': 'WorldIntel-breach-catalogue', Accept: 'application/json' } });
   if (!r.ok) throw new HttpError(502, `Catalogue des fuites indisponible (${r.status})`);
   const strip = (h) => String(h || '').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#39;/g, "'").slice(0, 600);
   const list = (await r.json()).map((b) => ({
@@ -348,7 +348,7 @@ async function route(request, env, ctx) {
     const fb = await body(request);
     const res = await updateFile(env, r[1], fb, who);
     // fiche publiée : prévenir les membres qui l'ont demandé (sans rien dire de son contenu, il est chiffré)
-    if (res.published && fb?.kind === 'fiche') await acc.broadcast('pub', `📄 ${who.account?.name || 'Un membre'} a publié une nouvelle fiche sur AXHUB.`, who.account?.id);
+    if (res.published && fb?.kind === 'fiche') await acc.broadcast('pub', `📄 ${who.account?.name || 'Un membre'} a publié une nouvelle fiche sur World Intelligence.`, who.account?.id);
     return json(res);
   }
   if ((r = p.match(/^\/api\/files\/(\d+)$/)) && m === 'DELETE') return json(await deleteFile(env, r[1], who));

@@ -149,7 +149,7 @@ export function publicUrl(u, env = {}) {
   return url;
 }
 async function fetchCapped(url, max, accept) {
-  const r = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AXHUB-archive/1.0)', Accept: accept, 'Accept-Language': 'fr,en;q=0.8' }, cf: { cacheTtl: 0 } });
+  const r = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'Mozilla/5.0 (compatible; WorldIntel-archive/1.0)', Accept: accept, 'Accept-Language': 'fr,en;q=0.8' }, cf: { cacheTtl: 0 } });
   if (!r.ok) throw new HttpError(502, `Le site répond ${r.status}`);
   const len = Number(r.headers.get('content-length') || 0);
   if (len > max) throw new HttpError(413, `Trop lourd (${Math.round(len / 1048576)} Mo)`);
@@ -179,7 +179,7 @@ export async function httpInspect(u, env, { body = false } = {}) {
   let url = publicUrl(u, env), chain = [], res = null;
   const t0 = Date.now();
   for (let i = 0; i < 10; i++) {
-    res = await fetch(url.href, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AXHUB-inspect/1.0)', Accept: '*/*' } });
+    res = await fetch(url.href, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0 (compatible; WorldIntel-inspect/1.0)', Accept: '*/*' } });
     const loc = res.headers.get('location');
     chain.push({ url: url.href, status: res.status, location: loc || null });
     if (!(res.status >= 300 && res.status < 400 && loc)) break;
@@ -199,7 +199,7 @@ export async function httpInspect(u, env, { body = false } = {}) {
 export async function cveLookup(id) {
   const m = /^CVE-\d{4}-\d{4,7}$/i.exec(String(id || '').trim());
   if (!m) throw new HttpError(400, 'Identifiant attendu : CVE-AAAA-NNNN');
-  const r = await fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${m[0].toUpperCase()}`, { headers: { 'User-Agent': 'AXHUB-cve/1.0' } });
+  const r = await fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${m[0].toUpperCase()}`, { headers: { 'User-Agent': 'WorldIntel-cve/1.0' } });
   if (!r.ok) throw new HttpError(502, `Base NVD indisponible (${r.status})`);
   const v = (await r.json()).vulnerabilities?.[0]?.cve;
   if (!v) throw new HttpError(404, 'CVE introuvable');

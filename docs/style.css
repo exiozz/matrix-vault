@@ -1469,3 +1469,8 @@ details.backup[open] > summary { margin-bottom: 8px; }
 .set-row input.switch:focus-visible { outline: 2px solid #fff; }
 .set-row input.switch:disabled { opacity: .35; cursor: not-allowed; }
 .set-row:has(input.switch:checked) { border-color: rgba(255,255,255,.28); }
+
+/* nom long (World Intelligence) : une seule ligne, plus petit sur téléphone */
+.logo, .brand { white-space: nowrap; }
+@media (max-width: 520px) { .logo { font-size: 14px; gap: 8px; letter-spacing: .04em; } .topbar .btn, header .btn { white-space: nowrap; } }
+@media (max-width: 360px) { .logo { font-size: 12px; } }
