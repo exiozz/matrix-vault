@@ -1,5 +1,5 @@
 import { CATEGORIES, HELP, SORTS, categoryOf, cleanTags, extOf, formatSize, norm, runQuery } from './search.js';
-import { DIRECTORY, TOOLS } from './osint.js';
+import { DIRECTORY, TOOLS, TOOL_CATS } from './osint.js';
 import { initChat } from './chat.js';
 import { ZipWriter, readZip } from './zip.js';
 import { APPS } from './apps.js';
@@ -505,7 +505,7 @@ function drawMe() {
 }
 
 // ---------- onglets ----------
-const TABS = { home: 'Accueil', fiches: 'Fiches', files: 'Fichiers', osint: 'OSINT', data: 'Data', apps: 'Applications', account: 'Mon compte' };
+const TABS = { home: 'Accueil', fiches: 'Fiches', files: 'Fichiers', osint: 'Outils', data: 'Data', apps: 'Applications', account: 'Mon compte' };
 function setTab(name) {
   if (!TABS[name]) name = 'home';
   if (name !== 'fiches' && fdirty && !$('#tab-fiches').hidden && !confirm('La fiche ouverte a des modifications non enregistrées. Quitter quand même ?')) return;
@@ -1159,6 +1159,22 @@ function drawOsintUsage() {
   el.classList.toggle('err', me.osint.limit != null && me.osint.used >= me.osint.limit);
 }
 let osintTier = null;
+// Ce que les outils peuvent demander au Worker (en-têtes HTTP, CVE…)
+const toolCtx = { net: (path) => api(path) };
+let toolCat = local.get('vault.toolcat', '');
+function drawToolFilter() {
+  const q = norm($('#tool-q').value.trim());
+  const counts = Object.fromEntries(TOOL_CATS.map(([k]) => [k, TOOLS.filter((t) => t.cat === k).length]));
+  $('#tool-cats').innerHTML = [['', 'Tout', TOOLS.length], ...TOOL_CATS.map(([k, l]) => [k, l, counts[k]])]
+    .map(([k, l, n]) => `<button role="tab" data-tcat="${k}" aria-selected="${toolCat === k}">${esc(l)} <span>${n}</span></button>`).join('');
+  let shown = 0;
+  for (const f of document.querySelectorAll('#tools .tool')) {
+    const t = TOOLS.find((x) => x.id === f.dataset.tool);
+    const ok = (!toolCat || t.cat === toolCat) && (!q || norm(`${t.title} ${t.desc} ${t.id}`).includes(q));
+    f.hidden = !ok; if (ok) shown++;
+  }
+  $('#tools-empty').hidden = shown > 0;
+}
 function initOsint() {
   // les outils sont redessinés si le niveau a changé (autre compte connecté)
   if (osintTier === (me?.tier ?? '')) return;
@@ -1168,9 +1184,18 @@ function initOsint() {
 
   // Selon le niveau du pass : les premiers outils seulement (Basique), ou tous.
   const allowed = (i) => me?.tools == null || i < me.tools;
+  const CAT_ICO = {
+    reseau: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 2.5 14.4 0 17M12 3.5c-2.5 2.6-2.5 14.4 0 17"/></svg>',
+    cyber: '<svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+    osint: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>',
+    util: '<svg viewBox="0 0 24 24"><path d="M14.5 6.5l3 3M4 20l3.5-.8L19 7.7a2.1 2.1 0 0 0-3-3L4.8 16.2z"/></svg>',
+  };
+  const catLabel = Object.fromEntries(TOOL_CATS);
+  $('#tool-count').textContent = `· ${TOOLS.length} outils`;
   $('#tools').innerHTML = TOOLS.map((t, i) => `
-    <form class="tool${allowed(i) ? '' : ' locked'}" data-tool="${t.id}">
-      <h3>${esc(t.title)}${allowed(i) ? '' : ' <span class="lockpill">🔒 Pro</span>'}</h3>
+    <form class="tool${allowed(i) ? '' : ' locked'}" data-tool="${t.id}" data-cat="${t.cat}">
+      <div class="tool-top"><span class="tool-ico">${CAT_ICO[t.cat] || ''}</span><span class="tool-cat">${esc(catLabel[t.cat] || '')}</span>${t.local ? '<span class="tool-local" title="Tourne dans ton navigateur : rien n\'est envoyé, et ne compte pas dans tes recherches">local</span>' : ''}${allowed(i) ? '' : '<span class="lockpill">🔒 Pro</span>'}</div>
+      <h3>${esc(t.title)}</h3>
       <p class="muted">${esc(t.desc)}</p>
       <div class="tool-inputs">${t.inputs.map((inp) => {
         if (inp.type === 'select') return `<select name="${inp.name}">${inp.options.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>`;
@@ -1178,11 +1203,14 @@ function initOsint() {
         if (inp.type === 'file') return `<input type="file" name="${inp.name}" ${inp.accept ? `accept="${inp.accept}"` : ''}>`;
         return `<input name="${inp.name}" placeholder="${esc(inp.placeholder)}" spellcheck="false" autocomplete="off">`;
       }).join('')}</div>
-      <button class="btn small"${allowed(i) ? '' : ' disabled title="Réservé aux niveaux Pro et Ultime : /acheter sur le bot"'}>[ lancer ]</button>
+      <button class="btn small primary"${allowed(i) ? '' : ' disabled title="Réservé aux niveaux Pro et Ultime : /acheter sur le bot"'}>Lancer</button>
       <div class="out" aria-live="polite"></div>
     </form>`).join('');
 
+  drawToolFilter();
   if (!first) return;
+  $('#tool-cats').addEventListener('click', (e) => { const b = e.target.closest('[data-tcat]'); if (!b) return; toolCat = b.dataset.tcat; local.set('vault.toolcat', toolCat); drawToolFilter(); });
+  $('#tool-q').addEventListener('input', () => drawToolFilter());
   $('#tools').addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -1197,10 +1225,9 @@ function initOsint() {
     if (form.classList.contains('locked')) return;
     out.innerHTML = '<p class="muted blink">&gt; requête en cours…</p>';
     try {
-      // chaque recherche est comptée par le serveur (limite par jour selon le niveau)
-      const u = await api('/api/usage/osint', { method: 'POST' });
-      if (me) { me.osint.used = u.used; drawOsintUsage(); }
-      out.innerHTML = await tool.run(vals);
+      // chaque recherche est comptée par le serveur (limite par jour selon le niveau), sauf les outils locaux
+      if (!tool.local) { const u = await api('/api/usage/osint', { method: 'POST' }); if (me) { me.osint.used = u.used; drawOsintUsage(); } }
+      out.innerHTML = await tool.run(vals, toolCtx);
     }
     catch (err) { out.innerHTML = `<p class="err">&gt; ${esc(err.message)}</p>`; }
   });
@@ -2027,6 +2054,7 @@ function mapTick() {
 
 // ---------- recherche centrale ----------
 const DETECT = [
+  ['cve', /^CVE-\d{4}-\d{4,7}$/i, 'Vulnérabilité'],
   ['email', /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i, 'Email'],
   ['ip', /^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-f:]+:[0-9a-f:]+$/i, 'Adresse IP'],
   ['url', /^https?:\/\//i, 'URL'],
@@ -2041,13 +2069,14 @@ function toolsFor(kind, q) {
   const host = (() => { try { return new URL(q).host; } catch { return q; } })();
   const user = q.replace(/^@/, '');
   return {
-    email: [['email', { q }], ['user', { q: q.split('@')[0] }], ['dorks', { exact: q }], ['dns', { q: q.split('@')[1] }]],
-    ip: [['ip', { q }], ['whois', { q }]],
-    url: [['wayback', { q }], ['dns', { q: host }], ['whois', { q: host }], ['revimg', { q }]],
-    domaine: [['dns', { q }], ['whois', { q }], ['subs', { q }], ['wayback', { q }], ['email', { q: `contact@${q}` }]],
-    telephone: [['dorks', { exact: q.replace(/[\s().-]/g, '') }], ['dorks', { exact: q }]],
+    email: [['email', { q }], ['user', { q: q.split('@')[0] }], ['dorks', { exact: q }], ['mailsec', { q: q.split('@')[1] }], ['dns', { q: q.split('@')[1] }]],
+    ip: [['ip', { q }], ['ptr', { q }], ['whois', { q }]],
+    url: [['urlcheck', { q }], ['sechead', { q }], ['http', { q }], ['wayback', { q }], ['whois', { q: host }], ['revimg', { q }]],
+    domaine: [['dns', { q }], ['whois', { q }], ['sechead', { q }], ['mailsec', { q }], ['certs', { q }], ['subs', { q }], ['wayback', { q }]],
+    telephone: [['phone', { q }], ['dorks', { exact: q.replace(/[\s().-]/g, '') }]],
     pseudo: [['user', { q: user }], ['dorks', { exact: user }]],
-    nom: [['dorks', { exact: q }], ['user', { q: q.toLowerCase().replace(/\s+/g, '') }]],
+    cve: [['cve', { q }]],
+    nom: [['dorks', { exact: q }], ['company', { q }], ['user', { q: q.toLowerCase().replace(/\s+/g, '') }]],
   }[kind] || [];
 }
 $('#omni-ex').innerHTML = ['exemple.com', '8.8.8.8', 'contact@exemple.com', '@pseudo'].map((x) => `<button class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('');
@@ -2093,9 +2122,8 @@ async function runResTool(i) {
   const full = Object.fromEntries(t.inputs.map((inp) => [inp.name, vals[inp.name] ?? '']));
   out.innerHTML = '<p class="muted blink">&gt; requête en cours…</p>';
   try {
-    const u = await api('/api/usage/osint', { method: 'POST' });
-    if (me) { me.osint.used = u.used; drawOsintUsage(); }
-    out.innerHTML = await t.run(full);
+    if (!t.local) { const u = await api('/api/usage/osint', { method: 'POST' }); if (me) { me.osint.used = u.used; drawOsintUsage(); } }
+    out.innerHTML = await t.run(full, toolCtx);
   } catch (err) { out.innerHTML = `<p class="err">&gt; ${esc(err.message)}</p>`; }
 }
 $('#res-tools').addEventListener('click', (e) => { const b = e.target.closest('[data-run]'); if (b) runResTool(+b.dataset.run); });

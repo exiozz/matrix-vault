@@ -1262,3 +1262,48 @@ button.row-name:hover { text-shadow: none; }
 .brain-help { position: absolute; left: 12px; bottom: 8px; margin: 0; font-size: 11px; color: #6d6d75; pointer-events: none; }
 .btn.small.on { background: rgba(255,255,255,.12); border-color: var(--card-h); }
 .brain-legend { pointer-events: none; }
+
+/* boîte à outils (v2) */
+.tb-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin: 22px 0 12px; }
+.tb-head .sec { margin: 0; }
+.tb-sub { margin: 4px 0 0; }
+.tb-search { flex: 0 1 360px; margin: 0; }
+.tool-cats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+.tool-cats button { font: 600 13px/1 var(--font); color: var(--fg-dim); background: var(--card); border: 1px solid var(--card-b); border-radius: 999px; padding: 9px 14px; cursor: pointer; }
+.tool-cats button span { margin-left: 6px; font: 11px var(--mono); color: #6d6d75; }
+.tool-cats button:hover { color: #fff; border-color: var(--card-h); }
+.tool-cats button[aria-selected=true] { background: #fff; color: #09090b; border-color: #fff; }
+.tool-cats button[aria-selected=true] span { color: #52525b; }
+.tools { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.tool { gap: 10px; padding: 18px; transition: border-color .2s; }
+.tool:hover { border-color: var(--card-h); }
+.tool[hidden] { display: none !important; }
+.tool-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tool-ico { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: rgba(255,255,255,.05); border: 1px solid var(--card-b); }
+.tool-ico svg { width: 16px; height: 16px; fill: none; stroke: #fff; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tool-cat { font: 600 11px var(--font); color: var(--fg-dim); text-transform: uppercase; letter-spacing: .08em; }
+.tool-local { font: 600 10px/1 var(--font); padding: 4px 7px; border-radius: 999px; color: var(--ok); background: rgba(59,255,138,.08); border: 1px solid rgba(59,255,138,.25); }
+.tool .lockpill { margin-left: auto; }
+.tool h3 { margin: 2px 0 0; font-size: 16px; }
+.tool .btn.primary { align-self: flex-start; }
+.out .ok, p.ok { color: var(--ok); }
+.out-h { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--fg-dim); }
+.grade { display: flex; align-items: center; gap: 14px; padding: 12px 14px; margin-bottom: 10px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--card-b); }
+.grade b { display: grid; place-items: center; min-width: 46px; height: 46px; padding: 0 8px; border-radius: 12px; font: 800 22px var(--font); color: #09090b; background: #e7e7ea; }
+.grade span { font-size: 13px; color: var(--fg-dim); word-break: break-all; }
+.grade.g-A b { background: #3bff8a; } .grade.g-B b { background: #a3e635; } .grade.g-C b { background: #fbbf24; }
+.grade.g-D b { background: #fb923c; } .grade.g-E b { background: #f87171; } .grade.g-F b { background: #ff3048; color: #fff; }
+.flags { margin: 8px 0; padding-left: 18px; display: grid; gap: 4px; color: #ffcf8a; font-size: 13px; }
+.flags li::marker { content: ''; }
+.co + .co { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+pre.big { font-size: 17px; padding: 14px; text-align: center; letter-spacing: .02em; user-select: all; }
+.tbl td.wrap, td.wrap { word-break: break-all; }
+@media (max-width: 640px) { .tools { grid-template-columns: 1fr; } .tb-search { flex-basis: 100%; } }
+/* retouches boîte à outils */
+.sec, .dir-head, .directory, .osint-note, .toolbar, .infobar, .thead, .upload-tags { background: transparent !important; }
+.tbl td.wrap, td.wrap { word-break: normal; overflow-wrap: anywhere; }
+.out .tbl td:first-child { white-space: nowrap; }
+.out .tbl td:last-child:not(.wrap) { white-space: nowrap; color: var(--fg-dim); font: 11px var(--mono); text-align: right; }
+.out .tbl { table-layout: auto; }
+.grade span { word-break: normal; overflow-wrap: anywhere; }
+#tool-count { color: var(--fg-dim); font-weight: 400; font-size: 13px; margin-left: 6px; }

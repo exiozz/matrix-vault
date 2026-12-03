@@ -199,6 +199,47 @@ export async function fetchAsset(u, env) {
   return new Response(buf, { headers: { 'Content-Type': r.headers.get('content-type') || 'application/octet-stream' } });
 }
 
+// ---------- outils réseau / cybersécurité ----------
+/** Suit les redirections une à une (10 max) et renvoie la chaîne + les en-têtes de la réponse finale. */
+export async function httpInspect(u, env, { body = false } = {}) {
+  let url = publicUrl(u, env), chain = [], res = null;
+  const t0 = Date.now();
+  for (let i = 0; i < 10; i++) {
+    res = await fetch(url.href, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AXHUB-inspect/1.0)', Accept: '*/*' } });
+    const loc = res.headers.get('location');
+    chain.push({ url: url.href, status: res.status, location: loc || null });
+    if (!(res.status >= 300 && res.status < 400 && loc)) break;
+    url = publicUrl(new URL(loc, url).href, env);
+    res.body?.cancel();
+  }
+  const headers = {};
+  for (const [k, v] of res.headers) headers[k] = headers[k] ? `${headers[k]}, ${v}` : v;
+  const cookies = res.headers.getSetCookie ? res.headers.getSetCookie() : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []);
+  let text = null;
+  if (body) { const buf = new Uint8Array(await res.arrayBuffer()); text = new TextDecoder().decode(buf.slice(0, 64 * 1024)); }
+  else res.body?.cancel();
+  return { final: url.href, status: res.status, ms: Date.now() - t0, chain, headers, cookies, text };
+}
+
+/** Fiche d'une vulnérabilité depuis la base officielle NVD (NIST). */
+export async function cveLookup(id) {
+  const m = /^CVE-\d{4}-\d{4,7}$/i.exec(String(id || '').trim());
+  if (!m) throw new HttpError(400, 'Identifiant attendu : CVE-AAAA-NNNN');
+  const r = await fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${m[0].toUpperCase()}`, { headers: { 'User-Agent': 'AXHUB-cve/1.0' } });
+  if (!r.ok) throw new HttpError(502, `Base NVD indisponible (${r.status})`);
+  const v = (await r.json()).vulnerabilities?.[0]?.cve;
+  if (!v) throw new HttpError(404, 'CVE introuvable');
+  const metric = v.metrics?.cvssMetricV31?.[0] || v.metrics?.cvssMetricV30?.[0] || v.metrics?.cvssMetricV2?.[0];
+  return {
+    id: v.id, published: v.published, modified: v.lastModified, status: v.vulnStatus,
+    desc: (v.descriptions || []).find((d) => d.lang === 'en')?.value || '',
+    score: metric?.cvssData?.baseScore ?? null, severity: metric?.cvssData?.baseSeverity || metric?.baseSeverity || null, vector: metric?.cvssData?.vectorString || null,
+    cwe: [...new Set((v.weaknesses || []).flatMap((w) => w.description.map((d) => d.value)))],
+    refs: (v.references || []).slice(0, 15).map((x) => ({ url: x.url, tags: x.tags || [] })),
+    kev: !!v.cisaExploitAdd, kevDate: v.cisaExploitAdd || null,
+  };
+}
+
 // ---------- salons de chat sur invitation ----------
 const ROOM_TTL = 7 * 24 * 60 * 60;
 /** Crée un salon : `${id}.${exp}.${sig}`. Seul le propriétaire (session) peut en créer ; le lien vaut 7 jours. */

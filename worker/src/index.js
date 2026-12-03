@@ -1,7 +1,7 @@
 // AXHUB — Cloudflare Worker : API du site, comptes (pass achetés), relais du chat. Le bot Discord tourne à part (bot/).
 import {
   HttpError, chatKey, checkAdmin, checkFileKey, checkFileLink, checkRoom, completeFile, createFile, deleteFile, downloadFile,
-  fetchAsset, fetchPage, fileLink, getVault, listFiles, login, makeFileKey, makeRoom, openFileKeyInfo, refreshSession,
+  cveLookup, fetchAsset, fetchPage, fileLink, httpInspect, getVault, listFiles, login, makeFileKey, makeRoom, openFileKeyInfo, refreshSession,
   updateFile, uploadPart, usedBy, whoIs,
 } from './core.js';
 import { DURATIONS, TIERS, accounts } from './accounts.js';
@@ -178,6 +178,9 @@ async function route(request, env, ctx) {
     }
     return json(await fetchPage((await body(request))?.url, env));
   }
+  // outils réseau / cybersécurité (le comptage des recherches est fait par le site avant l'appel)
+  if (m === 'GET' && p === '/api/net/http') return json(await httpInspect(url.searchParams.get('u'), env, { body: url.searchParams.get('body') === '1' }));
+  if (m === 'GET' && p === '/api/net/cve') return json(await cveLookup(url.searchParams.get('id')));
   if (m === 'GET' && p === '/api/archive/asset') return fetchAsset(url.searchParams.get('u'), env);
   if ((r = p.match(/^\/api\/files\/(\d+)\/key$/)) && m === 'POST') return json(await makeFileKey(env, r[1], who));
   if ((r = p.match(/^\/api\/key\/(ARC-[\w-]+)$/)) && m === 'GET') return json(await openFileKeyInfo(env, r[1]));
