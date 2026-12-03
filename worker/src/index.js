@@ -10,9 +10,12 @@ import { WATCH_KINDS, cleanTarget, runDueWatches, runWatch } from './watch.js';
 export { ChatRoom } from './chat.js';
 export { Accounts } from './accounts.js';
 
-function cors(env) {
+// ALLOWED_ORIGIN : une ou plusieurs adresses du site, séparées par des virgules (GitHub Pages, Vercel…)
+const origins = (env) => String(env.ALLOWED_ORIGIN || '').split(',').map((x) => x.trim()).filter(Boolean);
+function cors(env, request) {
+  const list = origins(env), o = request?.headers.get('Origin');
   return {
-    'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN,
+    'Access-Control-Allow-Origin': o && list.includes(o) ? o : list[0],
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
     'Access-Control-Expose-Headers': 'Content-Range, Content-Length',
@@ -237,7 +240,7 @@ async function route(request, env, ctx) {
   if (m === 'GET' && p === '/api/chat') {
     if (request.headers.get('Upgrade') !== 'websocket') throw new HttpError(426, 'WebSocket attendu');
     const origin = request.headers.get('Origin');
-    if (origin && origin !== env.ALLOWED_ORIGIN) throw new HttpError(403, 'Origine refusée');
+    if (origin && !origins(env).includes(origin)) throw new HttpError(403, 'Origine refusée');
     if (!env.ROOMS) throw new HttpError(501, 'Chat non configuré (Durable Object ROOMS absent de wrangler.toml)');
     const q = url.searchParams;
     let name;
@@ -357,7 +360,7 @@ export default {
   // tâche planifiée (wrangler.toml, [triggers]) : surveillances
   async scheduled(event, env, ctx) { ctx.waitUntil(runDueWatches(env)); },
   async fetch(request, env, ctx) {
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, request) });
     let res;
     try {
       res = await route(request, env, ctx);
@@ -368,7 +371,7 @@ export default {
       res = json({ error: e instanceof HttpError ? e.message : 'Erreur serveur' }, status);
     }
     const out = new Response(res.body, res);
-    for (const [k, v] of Object.entries(cors(env))) out.headers.set(k, v);
+    for (const [k, v] of Object.entries(cors(env, request))) out.headers.set(k, v);
     return out;
   },
 };

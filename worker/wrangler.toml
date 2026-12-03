@@ -26,8 +26,8 @@ crons = ["*/15 * * * *"]
 
 [vars]
 GH_REPO = "ontopuhq/vault-data"
-ALLOWED_ORIGIN = "https://exiozz.github.io"
-SITE_URL = "https://exiozz.github.io/matrix-vault/"
+ALLOWED_ORIGIN = "https://axhub.vercel.app,https://exiozz.github.io"
+SITE_URL = "https://axhub.vercel.app/"
 
 # Secrets (npx wrangler secret put <NOM>) :
 #   GH_TOKEN   token GitHub fine-grained, Contents: Read & write sur le dépôt GH_REPO uniquement

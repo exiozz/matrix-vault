@@ -27,7 +27,7 @@ Une fois connecté :
 - **Owners** (`OWNER_IDS`) : leur compte relié devient owner (rôle remis à jour à chaque `/lier`, `/compte`, `/cle`). `/cle` leur donne directement une clé owner. Ils voient tout, créent, prolongent et suppriment les pass. Il n'y a plus de code tournant.
 
 ```
-docs/      site (GitHub Pages)           → https://exiozz.github.io/matrix-vault/
+docs/      site (GitHub Pages)           → https://axhub.vercel.app/
            index.html = page d'accueil publique + structure commune (barre latérale, chat, aperçu)
            onglets/   = le HTML de chaque onglet : accueil, fiches, fichiers, osint, data, applications, compte
            boot.js    = insère les onglets puis lance app.js (logique du site)
