@@ -241,30 +241,47 @@ def account_embed(d: dict) -> discord.Embed:
     return e
 
 
+async def link_or_pass(it: discord.Interaction, raw: str):
+    """/lier et /forfait acceptent les deux : clé de compte (AXK-…, 32 car.) ou pass (30 car.).
+    Un pass sans compte relié : le compte est créé, relié à ce Discord, et le pass y est attaché."""
+    await it.response.defer(ephemeral=True, thinking=True)
+    key = "".join(str(raw).split()).strip("`")
+    try:
+        if key.upper().startswith("AXK-"):
+            d = await worker("POST", "/api/admin/users/link", {"key": key, **me_info(it)})
+            extra = "\nTu es owner : accès complet." if is_owner(it) else (
+                "" if d.get("pass") and d["pass"].get("active") else "\nTu es en Basique (gratuit). Pour Pro ou Ultime : /acheter puis /forfait.")
+            await it.followup.send(f"✅ Compte relié : sur le site, tu t'appelles maintenant **{it.user.name}**.{extra}", embed=account_embed(d), ephemeral=True)
+            return
+        if len(key) != 30:
+            await it.followup.send(f"❌ Ce n'est ni une clé de compte (AXK-… : 32 caractères) ni un pass (30 caractères) : j'ai reçu {len(key)} caractères. Recopie-le en entier.", ephemeral=True)
+            return
+        created = None
+        has = (await worker("POST", "/api/admin/users/sync", me_info(it))).get("user")
+        if not has:
+            created = await worker("POST", "/api/admin/users/key", me_info(it))
+        d = await worker("POST", "/api/admin/users/pass", {"key": key, **me_info(it)})
+    except WorkerError as e:
+        await it.followup.send(f"❌ {e}", ephemeral=True)
+        return
+    head = f"✅ Pass **{d['tier']['label']}** attaché à ton compte."
+    if created:
+        head = f"🆕 Je t'ai créé un compte relié à ce Discord, avec ton pass **{d['tier']['label']}**.\n{key_block(created['key'], created['user']['owner'])}\n-# Ton pass marche aussi pour te connecter : il ouvre ce compte."
+    await it.followup.send(head, embed=account_embed(d), ephemeral=True)
+
+
 class LinkModal(discord.ui.Modal, title="Relier ton compte AXHUB"):
-    key = discord.ui.TextInput(label="Clé de ton compte (AXK-…)", min_length=32, max_length=60, placeholder="crée ton compte sur le site, puis colle la clé ici")
+    key = discord.ui.TextInput(label="Clé de compte (AXK-…) ou pass", min_length=28, max_length=80, placeholder="colle ta clé AXK-… (créée sur le site) ou ton pass")
 
     async def on_submit(self, it: discord.Interaction):
-        await it.response.defer(ephemeral=True, thinking=True)
-        try:
-            d = await worker("POST", "/api/admin/users/link", {"key": "".join(str(self.key.value).split()), **me_info(it)})
-        except WorkerError as e:
-            await it.followup.send(f"❌ {e}", ephemeral=True)
-            return
-        await it.followup.send(f"✅ Compte relié : sur le site, tu t'appelles maintenant **{it.user.name}**." + ("\nTu es owner : accès complet." if is_owner(it) else "\nTu es en Basique (gratuit). Pour Pro ou Ultime : /acheter puis /forfait."), embed=account_embed(d), ephemeral=True)
+        await link_or_pass(it, self.key.value)
 
 
 class PassModal(discord.ui.Modal, title="Attacher un pass à ton compte"):
-    key = discord.ui.TextInput(label="Ton pass (30 caractères)", min_length=30, max_length=60, placeholder="le pass donné par un owner")
+    key = discord.ui.TextInput(label="Ton pass (30 caractères)", min_length=28, max_length=80, placeholder="le pass donné par un owner")
 
     async def on_submit(self, it: discord.Interaction):
-        await it.response.defer(ephemeral=True, thinking=True)
-        try:
-            d = await worker("POST", "/api/admin/users/pass", {"key": "".join(str(self.key.value).split()), **me_info(it)})
-        except WorkerError as e:
-            await it.followup.send(f"❌ {e}", ephemeral=True)
-            return
-        await it.followup.send(f"✅ Forfait **{d['tier']['label']}** attaché à ton compte. Recharge le site pour le voir.", embed=account_embed(d), ephemeral=True)
+        await link_or_pass(it, self.key.value)
 
 
 @bot.tree.command(name="lier", description="Relier la clé de ton compte (créé sur le site) à ce Discord")
@@ -377,7 +394,7 @@ class PassGroup(app_commands.Group):
         msg = (
             f"✅ Pass `{p['id']}` créé : **{niveau.name}**, {duree.name}, fin {when(p.get('expires'))}.\n"
             "À envoyer à l'acheteur (il ne sera plus jamais affiché) :\n"
-            f"```\nTon pass AXHUB ({niveau.name}, {duree.name}) :\n{p['key']}\nSite : {SITE or '(lien du site)'}\nCrée ton compte sur le site, /lier sur le bot, puis /forfait avec ce pass.\n```"
+            f"```\nTon pass AXHUB ({niveau.name}, {duree.name}) :\n{p['key']}\nSite : {SITE or '(lien du site)'}\nSur le bot : /lier puis colle ce pass (ça crée ton compte s'il n'existe pas).\n```"
         )
         await it.followup.send(msg, ephemeral=True)
 

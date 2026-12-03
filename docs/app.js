@@ -2713,7 +2713,7 @@ $('#adm-pass-form').addEventListener('submit', async (e) => {
   try {
     const p = await api('/api/owner/passes', { method: 'POST', body: JSON.stringify({ tier: f.tier.value, duration: f.duration.value, note: f.note.value }) });
     const box = $('#adm-newpass');
-    const msg = `Ton pass AXHUB (${tierName(p.tier)}) :\n${p.key}\nSite : ${location.origin}${location.pathname}\nCrée ton compte sur le site, /lier sur le bot, puis /forfait avec ce pass.`;
+    const msg = `Ton pass AXHUB (${tierName(p.tier)}) :\n${p.key}\nSite : ${location.origin}${location.pathname}\nSur le bot : /lier puis colle ce pass (ça crée ton compte s'il n'existe pas).`;
     box.hidden = false;
     box.innerHTML = `<code>${esc(p.key)}</code><button class="btn small" data-copymsg>copier le message pour l'acheteur</button>`;
     box.querySelector('[data-copymsg]').onclick = () => navigator.clipboard.writeText(msg).then(() => toast('Message copié'), () => toast(p.key));
