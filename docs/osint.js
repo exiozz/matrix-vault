@@ -6,6 +6,9 @@ const link = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopene
 const kv = (rows) => `<dl class="kv">${rows.filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 const host = (s) => String(s).trim().replace(/^[a-z]+:\/\//i, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').toLowerCase();
 
+// avatar Gravatar absent : remplacé par « aucun » (pas d'attribut onerror, bloqué par la CSP)
+document.addEventListener('error', (e) => { if (e.target instanceof HTMLImageElement && e.target.classList.contains('grav')) e.target.replaceWith('aucun'); }, true);
+
 async function getJSON(url, opts) {
   const r = await fetch(url, opts);
   if (!r.ok) throw new Error(`${new URL(url).host} a répondu ${r.status}`);
@@ -157,7 +160,7 @@ export const TOOLS = [
         ['MX', esc(mx.map((a) => a.data).join(', ') || 'aucun — le domaine ne reçoit pas de mail')],
         ['SPF', esc(spf || 'absent')],
         ['DMARC', esc(dmarc.map((a) => a.data).join(' ') || 'absent')],
-        ['Gravatar', `<img class="grav" alt="" src="https://gravatar.com/avatar/${hash}?d=404&s=80" onerror="this.replaceWith('aucun')"> ${link(`https://gravatar.com/${hash}`, 'profil')}`],
+        ['Gravatar', `<img class="grav" alt="" src="https://gravatar.com/avatar/${hash}?d=404&s=80"> ${link(`https://gravatar.com/${hash}`, 'profil')}`],
         ['Fuites connues', link('https://haveibeenpwned.com/', 'Have I Been Pwned')],
         ['Recherche', engineLinks(`"${email}"`)],
       ]);

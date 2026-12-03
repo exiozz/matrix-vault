@@ -1821,10 +1821,11 @@ function reportFiche() {
     ${img ? sec('Carte (cerveau)', `<img class="brain" src="${img}" alt="">`) : ''}
     ${sec('Historique', rows((f.history || []).slice(0, 20).map((h) => [`${new Date(h.at).toLocaleString('fr-FR')} · ${h.by}`, h.what])))}
     <footer>Rapport généré le ${new Date().toLocaleString('fr-FR')} · World Intelligence · document confidentiel</footer>
-    <script>onload=()=>setTimeout(()=>print(),300)<\/script></body></html>`;
+    </body></html>`;
   const w = window.open('', '_blank');
   if (!w) return toast('Autorise les fenêtres pop-up pour générer le rapport');
   w.document.write(html); w.document.close();
+  setTimeout(() => { try { w.focus(); w.print(); } catch { /* fenêtre fermée */ } }, 400);
 }
 
 function exportFiche() {
